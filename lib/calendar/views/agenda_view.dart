@@ -11,7 +11,7 @@ import '../../core/ui/almanac_scroll.dart';
 import '../../state/calendar_filter_providers.dart';
 import '../../state/app_providers.dart';
 import '../../state/remote_config_providers.dart';
-import '../../sessions/session_creation/join_session_sheet.dart';
+import '../calendar_entry_capabilities.dart';
 import '../calendar_event_index.dart';
 import '../calendar_types.dart';
 import '../widgets/agenda_day_snap.dart';
@@ -36,8 +36,7 @@ class AgendaCalendarView extends ConsumerStatefulWidget {
     required this.onEditEvent,
     this.onViewEvent,
     required this.onDeleteEvent,
-    required this.onCreateEvent,
-    required this.onEventUpdated,
+    this.onEventUpdated,
     this.onShiftQuickAction,
     this.onMoveToDate,
     required this.activeProfileId,
@@ -55,8 +54,7 @@ class AgendaCalendarView extends ConsumerStatefulWidget {
   final ValueChanged<AppEvent> onEditEvent;
   final ValueChanged<AppEvent>? onViewEvent;
   final EventDeleteCallback onDeleteEvent;
-  final VoidCallback onCreateEvent;
-  final ValueChanged<AppEvent> onEventUpdated;
+  final ValueChanged<AppEvent>? onEventUpdated;
   final ShiftQuickActionCallback? onShiftQuickAction;
   final EventMoveToDateCallback? onMoveToDate;
   final String activeProfileId;
@@ -197,14 +195,10 @@ class _AgendaCalendarViewState extends ConsumerState<AgendaCalendarView>
                         : '${l10n.emptyAgendaMonthTitle}\n${l10n.emptyAgendaMonthHint}',
                     actionLabel: filterActive && !hasVisibleFilterMatches
                         ? null
-                        : (access.canBookOnly && hasHttp
-                              ? l10n.createEntryJoinSession
-                              : l10n.addEvent),
+                        : (access.canBookOnly && hasHttp ? null : null),
                     onAction: filterActive && !hasVisibleFilterMatches
                         ? null
-                        : (access.canBookOnly && hasHttp
-                              ? () => JoinSessionSheet.show(context)
-                              : widget.onCreateEvent),
+                        : (access.canBookOnly && hasHttp ? null : null),
                   )
                 : NotificationListener<ScrollNotification>(
                     onNotification: _handleScrollNotification,

@@ -53,9 +53,13 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 add_subdirectory("runner")
 
 
-# Generated plugin build rules, which manage building the plugins and adding
-# them to the application.
-include(flutter/generated_plugins.cmake)
+# Generated plugin build rules, with Firebase C++ desktop SDK skipped
+# (MSVC STL mismatch: LNK2001 _Avx2WmemEnabled).
+include(almanac_windows_plugins.cmake)
+target_sources(${BINARY_NAME} PRIVATE
+  firebase_desktop_stubs/register_stubs.cpp)
+target_include_directories(${BINARY_NAME} BEFORE PRIVATE
+  firebase_desktop_stubs/include)
 
 
 # === Installation ===

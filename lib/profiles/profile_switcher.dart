@@ -2,15 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/app_providers.dart';
 import '../core/theme/almanac_tokens.dart';
+import '../core/ui/almanac_dialogs.dart';
 import '../core/ui/almanac_avatar.dart';
 import 'profile_manager_sheet.dart';
 import 'profile_quick_menu.dart';
 
 /// Кнопка активного профиля с компактным выпадающим меню.
 class ProfileSwitcher extends ConsumerStatefulWidget {
-  const ProfileSwitcher({super.key, this.compact = false});
+  const ProfileSwitcher({
+    super.key,
+    this.compact = false,
+    this.onManageProfiles,
+  });
 
   final bool compact;
+  final VoidCallback? onManageProfiles;
 
   @override
   ConsumerState<ProfileSwitcher> createState() => _ProfileSwitcherState();
@@ -40,10 +46,11 @@ class _ProfileSwitcherState extends ConsumerState<ProfileSwitcher> {
     final top = topLeft.dy + box.size.height + 4;
     final scheme = Theme.of(context).colorScheme;
 
-    await showDialog<void>(
+    await showAlmanacDialog<void>(
       context: context,
       barrierColor: Colors.transparent,
       useRootNavigator: true,
+      useSafeArea: false,
       builder: (dialogContext) {
         return Stack(
           children: [
@@ -66,6 +73,7 @@ class _ProfileSwitcherState extends ConsumerState<ProfileSwitcher> {
                 child: ProfileQuickMenuPanel(
                   onClose: () => Navigator.pop(dialogContext),
                   hostContext: context,
+                  onManageProfiles: widget.onManageProfiles,
                 ),
               ),
             ),
@@ -86,19 +94,38 @@ class _ProfileSwitcherState extends ConsumerState<ProfileSwitcher> {
 
     final avatar = AlmanacProfileAvatar(
       name: active.name,
-      seedColor: active.seedColor,
+      seedColor: active.accentColor,
       isActive: true,
-      size: AlmanacAvatarSize.sm,
+      size: AlmanacAvatarSize.lg,
     );
 
+    void openManager() {
+      final open = widget.onManageProfiles;
+      if (open != null) {
+        open();
+        return;
+      }
+      ProfileManagerSheet.show(context);
+    }
+
     if (widget.compact) {
-      return GestureDetector(
-        onLongPress: () => ProfileManagerSheet.show(context),
-        child: IconButton(
+      final scheme = Theme.of(context).colorScheme;
+      return Tooltip(
+        message: visibleLabel,
+        child: Material(
           key: _anchorKey,
-          tooltip: visibleLabel,
-          onPressed: _openMenu,
-          icon: avatar,
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.85),
+          borderRadius: AlmanacRadius.control,
+          child: InkWell(
+            onTap: _openMenu,
+            onLongPress: openManager,
+            borderRadius: AlmanacRadius.control,
+            child: SizedBox(
+              width: AlmanacSizes.iconButton,
+              height: AlmanacSizes.iconButton,
+              child: Center(child: avatar),
+            ),
+          ),
         ),
       );
     }
@@ -106,7 +133,7 @@ class _ProfileSwitcherState extends ConsumerState<ProfileSwitcher> {
     return TextButton(
       key: _anchorKey,
       onPressed: _openMenu,
-      onLongPress: () => ProfileManagerSheet.show(context),
+      onLongPress: openManager,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

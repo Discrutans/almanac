@@ -1,9 +1,11 @@
 import 'package:almanac/calendar/calendar_event_index.dart';
 import 'package:almanac/calendar/calendar_month_grid.dart';
 import 'package:almanac/calendar/calendar_types.dart';
+import 'package:almanac/core/localization/app_localizations.dart';
 import 'package:almanac/data/local/local_data_store.dart';
 import 'package:almanac/state/app_providers.dart';
 import 'package:almanac/state/calendar_navigation_notifier.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -271,5 +273,73 @@ void main() {
     expect(state.focusedMonth, DateTime(2026, 4, 1));
     expect(state.selectedDate, DateTime(2026, 4, 1));
     expect(state.navDirection, 1);
+  });
+
+  test('nextDay and previousDay step selectedDate across months', () {
+    final container = testContainer();
+    addTearDown(container.dispose);
+
+    final notifier = container.read(calendarNavigationProvider.notifier);
+    notifier.state = CalendarNavigationState(
+      mode: CalendarMode.agenda,
+      focusedMonth: DateTime(2026, 6, 1),
+      selectedDate: DateTime(2026, 6, 30),
+    );
+
+    notifier.nextDay();
+    var state = container.read(calendarNavigationProvider);
+    expect(state.selectedDate, DateTime(2026, 7, 1));
+    expect(state.focusedMonth, DateTime(2026, 7, 1));
+    expect(state.navDirection, 1);
+
+    notifier.previousDay();
+    state = container.read(calendarNavigationProvider);
+    expect(state.selectedDate, DateTime(2026, 6, 30));
+    expect(state.focusedMonth, DateTime(2026, 6, 1));
+    expect(state.navDirection, -1);
+  });
+
+  test('agenda board headerTitle is the selected day', () {
+    final nav = CalendarNavigationState(
+      mode: CalendarMode.agenda,
+      focusedMonth: DateTime(2026, 6, 1),
+      selectedDate: DateTime(2026, 6, 15),
+    );
+    final l10n = AppLocalizations.forLocale(const Locale('ru'));
+    expect(
+      nav.headerTitle(l10n, agendaBoard: true),
+      l10n.fullDate(DateTime(2026, 6, 15)),
+    );
+    expect(nav.headerTitle(l10n), l10n.monthYear(6, 2026));
+  });
+
+  test('week headerTitle follows camera weekStart when provided', () {
+    final nav = CalendarNavigationState(
+      mode: CalendarMode.week,
+      focusedMonth: DateTime(2026, 6, 1),
+      selectedDate: DateTime(2026, 6, 17),
+    );
+    final l10n = AppLocalizations.forLocale(const Locale('ru'));
+    expect(nav.headerTitle(l10n), '15-21 Июнь 2026');
+    expect(
+      nav.headerTitle(l10n, weekStart: DateTime(2026, 6, 22)),
+      '22-28 Июнь 2026',
+    );
+    expect(
+      nav.headerTitle(
+        l10n,
+        weekStart: DateTime(2026, 6, 17),
+        weekVisibleDays: 3,
+      ),
+      '17-19 Июнь 2026',
+    );
+    expect(
+      nav.headerTitle(
+        l10n,
+        weekStart: DateTime(2026, 11, 26),
+        weekVisibleDays: 7,
+      ),
+      '26.11-02.12.2026',
+    );
   });
 }

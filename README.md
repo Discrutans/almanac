@@ -1,8 +1,8 @@
 # Almanac
 
-Flutter-календарь с локальным SQLite snapshot и опциональным self-hosted FastAPI (сессии, sync, deep links).
+Flutter-календарь: локальный SQLite и облако SpaceCloud (Firebase).
 
-**Без логина и регистрации.** Данные живут в профилях на устройстве. Сеть подключается вручную: Server URL + API Key + Profile ID.
+**Без логина и регистрации на своём сервере.** Личные данные живут в профилях на устройстве. Общие календари — через SpaceCloud.
 
 ## Системные требования
 
@@ -10,8 +10,6 @@ Flutter-календарь с локальным SQLite snapshot и опцион
 |-----------|------------|
 | Клиент | [Flutter](https://docs.flutter.dev/get-started/install) с Dart SDK **^3.10.7** |
 | ОС разработки | Windows, macOS или Linux; Android/iOS SDK для мобильной сборки |
-| Сервер (опционально) | Python **3.11+** или Docker; порт **8080** по умолчанию |
-| Лабораторная сеть | пример origin `http://192.168.10.100:8080` |
 
 ## Локальный запуск клиента
 
@@ -24,7 +22,7 @@ flutter run
 
 Release APK подписывается ключом из `android/key.properties` + `android/keystore/almanac-upload.jks` (оба в `.gitignore`). Шаблон: `android/key.properties.example`. Без этих файлов Gradle возьмёт debug-ключ.
 
-Пустой релиз (без demo-данных, с обфускацией):
+Пустой релиз (без demo-данных, с обфускацией): APK для установки с компьютера и AAB для Play (`almanac-release-empty.aab`).
 
 ```powershell
 .\scripts\build_release_empty.ps1
@@ -60,26 +58,11 @@ flutter run --dart-define=SERVER_URL=http://192.168.10.100:8080
 | `PUSH_DEVICE_TOKEN` | пусто | FCM token устройства |
 | `SEED_DEMO_DATA` | `false` | demo-события при пустой БД |
 
-В приложении URL задаётся в **Профили → Ссылки и API** и перекрывает `SERVER_URL`.
-
 Код: `lib/core/config/app_config.dart`.
 
-## Сервер
+Облако: Firebase / SpaceCloud (`lib/cloud/`). Отдельного FastAPI/YDB-сервера в репозитории нет.
 
-Подробно: [docs/self-hosted.md](docs/self-hosted.md), [docs/platform-api.md](docs/platform-api.md).
-
-```bash
-cd server
-docker compose -f docker-compose.sqlite.yml up --build
-```
-
-Или без Docker (Windows): `server/scripts/run_sqlite.ps1`.
-
-Домашняя лаборатория совместного планирования: `server/scripts/AlmanacHomeLab.bat` (инструкция рядом: [AlmanacHomeLab.md](server/scripts/AlmanacHomeLab.md)) → [http://127.0.0.1:8080/lab/plan](http://127.0.0.1:8080/lab/plan). Подключение телефона через WireGuard: `/lab`.
-
-Переменные сервера — `server/.env.example` (`ALMANAC_HOST`, `ALMANAC_PORT`, `ALMANAC_PUBLIC_ORIGIN`, `ALMANAC_DB_BACKEND`, …).
-
-Маршруты клиента: `/` календарь, `/session/:token` сессия; `/join`, `/book`, `/plan` редиректят на сессию.
+Маршруты клиента: `/` календарь; `/join`, `/book`, `/plan` — deep link на календарь / SpaceCloud.
 
 ## Документация
 
@@ -90,8 +73,6 @@ docker compose -f docker-compose.sqlite.yml up --build
 - [docs/features.md](docs/features.md) — детальный **реестр функций** (модули; см. project-guide §11)
 - [docs/week-ui.md](docs/week-ui.md) — spec недельного вида для разработчиков
 - [docs/perf-scroll.md](docs/perf-scroll.md) — скролл и UI под 90/120/144 Гц
-- [docs/self-hosted.md](docs/self-hosted.md) — Server URL и хостинг
-- [docs/platform-api.md](docs/platform-api.md) — REST / WebSocket (справочник API)
 - [docs/infoDB.md](docs/infoDB.md) — данные и API (кратко)
 - [docs/app-links.md](docs/app-links.md) — Android / iOS deep links
 - [docs/qa-checklist.md](docs/qa-checklist.md) — ручной QA
@@ -104,7 +85,7 @@ docker compose -f docker-compose.sqlite.yml up --build
 | `lib/main.dart` | Точка входа |
 | `lib/app/` | `AlmanacApp` |
 | `lib/core/` | theme, ui, localization, config, router |
-| `lib/calendar/`, `sessions/`, `finance/`, `schedules/`, `profiles/` | UI и домены |
-| `lib/data/`, `lib/platform/`, `lib/state/` | persistence, API, Riverpod |
-| `server/` | FastAPI: REST, WebSocket, SQLite/YDB |
+| `lib/calendar/`, `finance/`, `schedules/`, `profiles/` | UI и домены |
+| `lib/cloud/` | SpaceCloud (Firebase) |
+| `lib/data/`, `lib/platform/`, `lib/state/` | persistence, Riverpod |
 | `docs/` | архитектура, реестр функций, API, QA |

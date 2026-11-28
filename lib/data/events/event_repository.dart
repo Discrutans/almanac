@@ -64,6 +64,26 @@ class InMemoryEventRepository
   final CyclicWorkScheduleRepository _scheduleRepository;
   final bool seedDemoData;
   final _eventsByProfile = <String, List<AppEvent>>{};
+  var suppressCloudSync = false;
+  void Function({
+    required String profileId,
+    AppEvent? previous,
+    AppEvent? next,
+  })?
+  onLocalEventMutated;
+
+  void _emitLocalMutation({
+    required String profileId,
+    AppEvent? previous,
+    AppEvent? next,
+  }) {
+    if (suppressCloudSync) return;
+    onLocalEventMutated?.call(
+      profileId: profileId,
+      previous: previous,
+      next: next,
+    );
+  }
 
   Map<String, List<AppEvent>> exportEventsByProfile() {
     return _eventsByProfile.map(
@@ -170,6 +190,7 @@ class InMemoryEventRepository
         : event;
     _eventsFor(profileId).add(master);
     notifyChanged();
+    _emitLocalMutation(profileId: profileId, next: master);
   }
 
   @override
@@ -202,8 +223,14 @@ class InMemoryEventRepository
           )
         : updatedEvent.copyWith(seriesId: updatedEvent.seriesId ?? lookupId);
 
+    final previous = events[index];
     events[index] = master;
     notifyChanged();
+    _emitLocalMutation(
+      profileId: profileId,
+      previous: previous,
+      next: master,
+    );
   }
 
   @override
@@ -217,8 +244,18 @@ class InMemoryEventRepository
     )) {
       return;
     }
+    AppEvent? previous;
+    for (final event in events) {
+      if (event.id == eventId || event.seriesId == eventId) {
+        previous = event;
+        break;
+      }
+    }
     events.removeWhere((e) => e.id == eventId || e.seriesId == eventId);
     notifyChanged();
+    if (previous != null) {
+      _emitLocalMutation(profileId: profileId, previous: previous);
+    }
   }
 
   @override

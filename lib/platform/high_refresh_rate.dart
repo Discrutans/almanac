@@ -10,7 +10,7 @@ export '../core/ui/almanac_scroll.dart' show AlmanacScrollBehavior;
 /// Включает максимальную частоту кадров и жесты под 90/120/144 Гц+.
 abstract final class HighRefreshRate {
   static const _channel = MethodChannel(
-    'com.example.almanac/high_refresh_rate',
+    'com.discrutans.almanac/high_refresh_rate',
   );
 
   static Future<void> configure() async {

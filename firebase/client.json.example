@@ -1,0 +1,9 @@
+{
+  "apiKey": "replace-me",
+  "projectId": "your-almanac-project",
+  "appId": "1:0:windows:replace-me",
+  "messagingSenderId": "0",
+  "authDomain": "your-almanac-project.firebaseapp.com",
+  "storageBucket": "your-almanac-project.appspot.com",
+  "googleClientId": "replace-me.apps.googleusercontent.com"
+}

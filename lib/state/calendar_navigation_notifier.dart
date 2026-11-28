@@ -72,15 +72,29 @@ class CalendarNavigationState {
     }
   }
 
-  String headerTitle(AppLocalizations l10n) {
+  String headerTitle(
+    AppLocalizations l10n, {
+    bool agendaBoard = false,
+    DateTime? weekStart,
+    int? weekVisibleDays,
+  }) {
+    if (mode == CalendarMode.agenda && agendaBoard) {
+      return l10n.fullDate(selectedDate);
+    }
+    final visibleDays = weekVisibleDays == 3 ? 3 : 7;
+    final rangeStart = weekStart != null
+        ? calendarDayKey(weekStart)
+        : (visibleDays == 3
+              ? calendarDayKey(selectedDate)
+              : calendarWeekStartMonday(selectedDate));
     return switch (mode) {
       CalendarMode.month => l10n.monthYear(
         focusedMonth.month,
         focusedMonth.year,
       ),
       CalendarMode.week => l10n.weekRange(
-        calendarWeekStartMonday(selectedDate),
-        calendarWeekStartMonday(selectedDate).add(const Duration(days: 6)),
+        rangeStart,
+        rangeStart.add(Duration(days: visibleDays - 1)),
       ),
       CalendarMode.agenda => l10n.monthYear(
         focusedMonth.month,
@@ -113,6 +127,7 @@ class CalendarNavigationNotifier extends Notifier<CalendarNavigationState> {
 
   /// Переключает режим просмотра (месяц / неделя / год).
   void setMode(CalendarMode mode) {
+    if (state.mode == mode) return;
     ref.read(localDataStoreProvider).saveCalendarMode(mode.name);
     clearCalendarToolbarViewStateFromRef(ref);
     final enteringAgenda = mode == CalendarMode.agenda;
@@ -291,6 +306,28 @@ class CalendarNavigationNotifier extends Notifier<CalendarNavigationState> {
       navDirection: 1,
       focusedMonth: next,
       selectedDate: next,
+    );
+  }
+
+  void previousDay() {
+    final selected = CalendarNavigationState.dateOnly(
+      state.selectedDate.subtract(const Duration(days: 1)),
+    );
+    state = state.copyWith(
+      navDirection: -1,
+      selectedDate: selected,
+      focusedMonth: DateTime(selected.year, selected.month, 1),
+    );
+  }
+
+  void nextDay() {
+    final selected = CalendarNavigationState.dateOnly(
+      state.selectedDate.add(const Duration(days: 1)),
+    );
+    state = state.copyWith(
+      navDirection: 1,
+      selectedDate: selected,
+      focusedMonth: DateTime(selected.year, selected.month, 1),
     );
   }
 

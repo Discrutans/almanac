@@ -4,6 +4,7 @@ import 'package:almanac/calendar/widgets/week/week_grid_slot.dart';
 import 'package:almanac/calendar/widgets/week/week_hour_axis.dart';
 import 'package:almanac/calendar/widgets/week/week_move_controller.dart';
 import 'package:almanac/calendar/widgets/week/week_move_types.dart';
+import 'package:almanac/calendar/widgets/week/week_selection_frame.dart';
 import 'package:almanac/calendar/widgets/week/week_timed_drag_layer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -91,9 +92,16 @@ void main() {
     await tester.pump();
 
     expect(move.preview!.startMinutes, 10 * 60 + 30);
+    expect(move.preview!.endMinutes, 11 * 60 + 30);
     final frameBox = tester.renderObject<RenderBox>(
       find.byKey(WeekDropPreview.previewKey),
     );
     expect(frameBox.size.height, axis.totalHeight);
+    final frame = tester.widget<WeekSelectionFrame>(
+      find.byKey(WeekDropPreview.previewKey),
+    );
+    expect(frame.showTimeLabel, isTrue);
+    expect(find.textContaining('10:30'), findsWidgets);
+    expect(find.textContaining('11:30'), findsWidgets);
   });
 }

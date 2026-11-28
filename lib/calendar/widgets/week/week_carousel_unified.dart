@@ -1,10 +1,13 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import '../../calendar_event_index.dart';
 import '../../calendar_types.dart';
 import '../../../core/ui/almanac_scroll.dart';
 import '../chrome/calendar_day_badge.dart';
-import '../chrome/date_cell.dart';
 import '../schedule_quick_actions_bar.dart';
 import 'week_axis_viewport_pin.dart';
 import 'week_carousel_drag_autoscroll.dart';
@@ -23,7 +26,18 @@ import 'week_pinch_hour_controller.dart';
 import 'week_timed_drag_layer.dart';
 import 'week_ui_tokens.dart';
 
+/// Проверено 2026-11-03: не менять без явного запроса.
+/// Проверено 2026-11-04: ось часов прижата к сетке; после создания камера
+/// не прыгает вправо.
 /// Одна горизонтальная карусель: дата и события дня в одной колонке.
+/// 3 и 7 дней: itemExtent, prefetch 8 колонок, RepaintBoundary на день.
+///
+/// Gesture order (first match wins):
+/// 1. resize handles
+/// 2. hold-move (rejects a horizontal swipe)
+/// 3. empty-cell tap → slot, camera stays
+/// 4. strip tap → select day, camera stays if the day is in frame
+/// 5. horizontal swipe → camera only, never selects a day
 class WeekCarouselUnified extends StatefulWidget {
   const WeekCarouselUnified({
     super.key,
@@ -49,6 +63,8 @@ class WeekCarouselUnified extends StatefulWidget {
     this.onScrollNotification,
     this.controller,
     this.scrollLocked = false,
+    this.visibleDays = 7,
+    this.onExtendWindow,
     this.hideEmptyWeekHours = false,
     this.weekHourPaddingBefore = 2,
     this.weekHourPaddingAfter = 1,
@@ -59,6 +75,10 @@ class WeekCarouselUnified extends StatefulWidget {
     this.onEmptySlotTap,
     this.selectedSlot,
     this.onSelectedSlotChanged,
+    this.highlightSelectedDay,
+    this.onUserHorizontalDragStart,
+    this.onUserHorizontalDragEnd,
+    this.hourGutter = kWeekCarouselHourLabelWidth,
   });
 
   final double height;
@@ -83,6 +103,8 @@ class WeekCarouselUnified extends StatefulWidget {
   final NotificationListenerCallback<ScrollNotification>? onScrollNotification;
   final ScrollController? controller;
   final bool scrollLocked;
+  final int visibleDays;
+  final ValueChanged<bool>? onExtendWindow;
   final bool hideEmptyWeekHours;
   final int weekHourPaddingBefore;
   final int weekHourPaddingAfter;
@@ -93,6 +115,12 @@ class WeekCarouselUnified extends StatefulWidget {
   final void Function(DateTime date, TimeOfDay time)? onEmptySlotTap;
   final WeekGridSlot? selectedSlot;
   final ValueChanged<WeekGridSlot?>? onSelectedSlotChanged;
+  final ValueListenable<bool>? highlightSelectedDay;
+  final VoidCallback? onUserHorizontalDragStart;
+  final VoidCallback? onUserHorizontalDragEnd;
+
+  /// Reserved left column for hour labels; day tape starts after this.
+  final double hourGutter;
 
   static const ghostOpacity = WeekUiTokens.ghostOpacity;
 
@@ -102,11 +130,10 @@ class WeekCarouselUnified extends StatefulWidget {
 
 class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
   final _timedScroll = ScrollController();
-  final _stripScroll = ScrollController();
-  var _horizontalSyncing = false;
-  ScrollController? _linkedPrimaryHorizontal;
   var _resizeExpanded = false;
   var _resizeActive = false;
+
+  bool get resizeActive => _resizeActive;
 
   /// Viewport pin while hideEmptyWeekHours axis geometry changes from a gesture.
   WeekAxisViewportPin? _viewportPin;
@@ -142,11 +169,13 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
       columnWidth: widget.columnWidth,
       laneDates: widget.laneDates,
       selectedDate: widget.selectedDate,
+      visibleDays: widget.visibleDays,
       headerHeight: 0,
       topDockHeight: _allDayHeight,
       timedScrollOffset: verticalOffset,
       axis: _axis,
       allDayReserveHours: _allDayReserveHours,
+      leftInset: widget.hourGutter,
     );
   }
 
@@ -161,21 +190,28 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
         widget.viewportWidth,
       ),
     );
-    _stripScroll.addListener(_syncPrimaryFromStrip);
-    _linkPrimaryHorizontal(widget.controller);
+    widget.highlightSelectedDay?.addListener(_onHighlightChanged);
     _moveScroller = WeekCarouselDragAutoScroller(
       viewportKey: _viewportBoxKey,
       scrollController: widget.controller,
+      onScrollBy: _scrollHorizontalBy,
       onVerticalScrollBy: scrollTimedBy,
+      onShiftWeek: widget.onExtendWindow,
       timedTopInset: () => 0,
     );
+    widget.move?.addListener(_syncLiveMinutesFromMove);
   }
 
   @override
   void didUpdateWidget(covariant WeekCarouselUnified oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      _linkPrimaryHorizontal(widget.controller);
+    if (oldWidget.move != widget.move) {
+      oldWidget.move?.removeListener(_syncLiveMinutesFromMove);
+      widget.move?.addListener(_syncLiveMinutesFromMove);
+    }
+    if (oldWidget.highlightSelectedDay != widget.highlightSelectedDay) {
+      oldWidget.highlightSelectedDay?.removeListener(_onHighlightChanged);
+      widget.highlightSelectedDay?.addListener(_onHighlightChanged);
     }
     final strip = CalendarDayBadgeLayout.weekStripHeightFromViewport(
       widget.viewportWidth,
@@ -223,49 +259,144 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
     }
   }
 
-  void _linkPrimaryHorizontal(ScrollController? primary) {
-    if (identical(_linkedPrimaryHorizontal, primary)) return;
-    _linkedPrimaryHorizontal?.removeListener(_syncStripFromPrimary);
-    _linkedPrimaryHorizontal = primary;
-    primary?.addListener(_syncStripFromPrimary);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _syncStripFromPrimary();
-    });
+  int get _snapColumns => 1;
+
+  ScrollPhysics get _horizontalPhysics {
+    if (widget.scrollLocked || _resizeActive) {
+      return const NeverScrollableScrollPhysics();
+    }
+    return weekCarouselSnapScrollPhysics(
+      widget.columnWidth,
+      snapColumns: _snapColumns,
+    );
   }
 
-  void _syncStripFromPrimary() {
-    if (_horizontalSyncing) return;
-    final primary = _linkedPrimaryHorizontal;
-    if (primary == null || !primary.hasClients || !_stripScroll.hasClients) {
-      return;
-    }
-    _horizontalSyncing = true;
-    final target = primary.offset.clamp(
-      0.0,
-      _stripScroll.position.maxScrollExtent,
-    );
-    if ((target - _stripScroll.offset).abs() > 0.5) {
-      _stripScroll.jumpTo(target);
-    }
-    _horizontalSyncing = false;
+  Map<Type, GestureRecognizerFactory> get _horizontalCarouselGestures {
+    return <Type, GestureRecognizerFactory>{
+      if (!widget.scrollLocked && !_resizeActive)
+        HorizontalDragGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<
+              HorizontalDragGestureRecognizer
+            >(() => HorizontalDragGestureRecognizer(), (instance) {
+              instance.onStart = _onTimedHorizontalDragStart;
+              instance.onUpdate = _onTimedHorizontalDragUpdate;
+              instance.onEnd = _onTimedHorizontalDragEnd;
+            }),
+    };
   }
 
-  void _syncPrimaryFromStrip() {
-    if (_horizontalSyncing) return;
-    final primary = _linkedPrimaryHorizontal;
-    if (primary == null || !primary.hasClients || !_stripScroll.hasClients) {
+  void _onTimedVerticalDragUpdate(DragUpdateDetails details) {
+    if (_resizeActive) return;
+    if (!_timedScroll.hasClients || !_timedScroll.position.haveDimensions) {
       return;
     }
-    _horizontalSyncing = true;
-    final target = _stripScroll.offset.clamp(
-      0.0,
-      primary.position.maxScrollExtent,
+    final pos = _timedScroll.position;
+    final target = (pos.pixels - details.delta.dy).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
     );
-    if ((target - primary.offset).abs() > 0.5) {
-      primary.jumpTo(target);
+    if ((target - pos.pixels).abs() > 0.01) {
+      _timedScroll.jumpTo(target);
     }
-    _horizontalSyncing = false;
+  }
+
+  void _onTimedVerticalDragEnd(DragEndDetails details) {
+    if (_resizeActive) return;
+    _goBallistic(_timedScroll, -details.velocity.pixelsPerSecond.dy);
+  }
+
+  void _onTimedHorizontalDragStart(DragStartDetails details) {
+    if (_resizeActive) return;
+    widget.onUserHorizontalDragStart?.call();
+  }
+
+  void _onTimedHorizontalDragUpdate(DragUpdateDetails details) {
+    if (_resizeActive) return;
+    _scrollHorizontalBy(-details.delta.dx);
+  }
+
+  void _onTimedHorizontalDragEnd(DragEndDetails details) {
+    if (_resizeActive || widget.scrollLocked) {
+      widget.onUserHorizontalDragEnd?.call();
+      return;
+    }
+    final controller = widget.controller;
+    if (controller == null ||
+        !controller.hasClients ||
+        !controller.position.haveDimensions) {
+      widget.onUserHorizontalDragEnd?.call();
+      return;
+    }
+    final pos = controller.position;
+    final target = snapWeekCarouselOffsetForRelease(
+      offset: pos.pixels,
+      columnWidth: widget.columnWidth,
+      minExtent: pos.minScrollExtent,
+      maxExtent: pos.maxScrollExtent,
+      velocity: -details.velocity.pixelsPerSecond.dx,
+      snapColumns: _snapColumns,
+    );
+    if ((target - pos.pixels).abs() < 0.5) {
+      widget.onUserHorizontalDragEnd?.call();
+      return;
+    }
+    unawaited(
+      controller
+          .animateTo(
+            target,
+            duration: weekCarouselAttractDuration(
+              distance: (target - pos.pixels).abs(),
+              columnWidth: widget.columnWidth,
+            ),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+            if (!mounted) return;
+            widget.onUserHorizontalDragEnd?.call();
+          }),
+    );
+  }
+
+  void _onTimedPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final vertical = event.scrollDelta.dy.abs() >= event.scrollDelta.dx.abs();
+    if (vertical) {
+      if (_resizeActive || widget.forceFullHourAxis) return;
+      scrollTimedBy(event.scrollDelta.dy);
+      return;
+    }
+    if (widget.scrollLocked || _resizeActive) return;
+    widget.onUserHorizontalDragStart?.call();
+    _scrollHorizontalBy(event.scrollDelta.dx);
+    final controller = widget.controller;
+    if (controller == null ||
+        !controller.hasClients ||
+        !controller.position.haveDimensions) {
+      widget.onUserHorizontalDragEnd?.call();
+      return;
+    }
+    final pos = controller.position;
+    final target = snapWeekCarouselOffset(
+      offset: pos.pixels,
+      columnWidth: widget.columnWidth,
+      minExtent: pos.minScrollExtent,
+      maxExtent: pos.maxScrollExtent,
+      snapColumns: _snapColumns,
+    );
+    if ((target - pos.pixels).abs() > 0.5) {
+      controller.jumpTo(target);
+    }
+    widget.onUserHorizontalDragEnd?.call();
+  }
+
+  void _goBallistic(ScrollController controller, double velocity) {
+    if (!controller.hasClients || !controller.position.haveDimensions) {
+      return;
+    }
+    final pos = controller.position;
+    if (pos is ScrollPositionWithSingleContext) {
+      pos.goBallistic(velocity);
+    }
   }
 
   void scrollTimedBy(double delta) {
@@ -275,6 +406,32 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
     if ((target - pos.pixels).abs() > 0.01) {
       _timedScroll.jumpTo(target);
     }
+  }
+
+  void _scrollHorizontalBy(double delta) {
+    if (_resizeActive) return;
+    final controller = widget.controller;
+    if (controller == null || !controller.hasClients || delta.abs() < 0.01) {
+      return;
+    }
+    final pos = controller.position;
+    final target = (pos.pixels + delta).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    if ((target - pos.pixels).abs() > 0.01) {
+      controller.jumpTo(target);
+    }
+  }
+
+  void resumeMoveAutoscroll() {
+    _moveScroller?.resumeAfterWeekShift();
+  }
+
+  void _syncLiveMinutesFromMove() {
+    final move = widget.move;
+    if (move != null && move.active) return;
+    _setLiveMinutes(null);
   }
 
   void _ensureResizeScroller() {
@@ -323,27 +480,30 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
   }
 
   int? minutesOfDayAt(Offset globalPosition) {
-    final box = context.findRenderObject() as RenderBox?;
+    final box =
+        _viewportBoxKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return null;
     final local = box.globalToLocal(globalPosition);
-    if (local.dy < headerHeight) return null;
-    final timedViewportHeight = box.size.height - headerHeight;
+    if (local.dy < 0 || local.dy > box.size.height) return null;
     return weekTimedMinutesForContentY(
       axis: _axis,
-      contentY: local.dy - headerHeight + verticalOffset,
-      viewportHeight: timedViewportHeight,
+      contentY: local.dy + verticalOffset,
+      viewportHeight: box.size.height,
       snap: true,
       topDockHeight: _allDayHeight,
     );
   }
 
+  void _onHighlightChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    widget.highlightSelectedDay?.removeListener(_onHighlightChanged);
+    widget.move?.removeListener(_syncLiveMinutesFromMove);
     _resizeScroller?.dispose();
     _moveScroller?.dispose();
-    _linkedPrimaryHorizontal?.removeListener(_syncStripFromPrimary);
-    _stripScroll.removeListener(_syncPrimaryFromStrip);
-    _stripScroll.dispose();
     _timedScroll.dispose();
     super.dispose();
   }
@@ -471,17 +631,16 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
     if (_resizeActive || widget.forceFullHourAxis) return;
     final focal = _pinch.handlePointerDown(event);
     if (focal == null) return;
-    final box = context.findRenderObject() as RenderBox?;
+    final box =
+        _viewportBoxKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final local = box.globalToLocal(focal);
-    if (local.dy < headerHeight) return;
-    final timedViewportHeight = box.size.height - headerHeight;
-    final contentY = local.dy - headerHeight + verticalOffset;
+    if (local.dy < 0 || local.dy > box.size.height) return;
     _capturePin(
       weekTimedMinutesForContentY(
         axis: _axis,
-        contentY: contentY,
-        viewportHeight: timedViewportHeight,
+        contentY: local.dy + verticalOffset,
+        viewportHeight: box.size.height,
         topDockHeight: _allDayHeight,
       ),
     );
@@ -523,14 +682,22 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
 
   @override
   Widget build(BuildContext context) {
+    final visibleDays = widget.visibleDays == 3 ? 3 : 7;
+    final viewportStart = weekCarouselViewportStartIndex(
+      offset: widget.controller != null && widget.controller!.hasClients
+          ? widget.controller!.offset
+          : 0,
+      columnWidth: widget.columnWidth,
+      dayCount: widget.laneDates.length,
+      visibleDays: visibleDays,
+    );
+    final highlightOn = widget.highlightSelectedDay?.value ?? true;
+    final pinSelection = highlightOn;
     final lanes = weekCarouselLanes(
       dates: widget.laneDates,
       selectedDate: widget.selectedDate,
-    );
-    const visibleDays = DateCellLayout.weekCarouselVisibleDays;
-    final maxSnapPage = weekCarouselMaxSnapPage(
-      laneCount: lanes.length,
-      visibleColumns: visibleDays,
+      visibleDays: visibleDays,
+      viewportStartIndex: pinSelection ? null : viewportStart,
     );
     final stripHeight = CalendarDayBadgeLayout.weekStripHeightFromViewport(
       widget.viewportWidth,
@@ -563,7 +730,7 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
     );
     _axis = WeekHourAxis.fromEvents(
       events: timedEvents,
-      hideEmptyHours: widget.hideEmptyWeekHours,
+      hideEmptyHours: false,
       expanded: _axisExpanded,
       hourHeight: _hourHeight,
       paddingBefore: widget.weekHourPaddingBefore,
@@ -581,193 +748,215 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
     _stripHeight = stripHeight;
     _allDayHeight = allDayHeight;
 
-    final horizontalPhysics = widget.scrollLocked
-        ? const NeverScrollableScrollPhysics()
-        : weekCarouselSnapScrollPhysics(
-            widget.columnWidth,
-            maxSnapPage: maxSnapPage,
-          );
-
-    Widget stripCarousel = SizedBox(
+    Widget stripCarousel = _WeekCarouselDateStrip(
       height: stripHeight,
-      child: ListView.builder(
-        controller: _stripScroll,
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.zero,
-        cacheExtent: weekCarouselCacheExtent(widget.columnWidth),
-        itemExtent: widget.columnWidth,
-        itemCount: lanes.length,
-        physics: horizontalPhysics,
-        itemBuilder: (context, laneIndex) {
-          final lane = lanes[laneIndex];
-          return KeyedSubtree(
-            key: ValueKey('strip-${lane.date}'),
-            child: _WeekCarouselStripCell(
-              date: lane.date,
-              ghost: lane.ghost,
-              selectedDate: widget.selectedDate,
-              onDateSelected: widget.onDateSelected,
-              onDateLongPress: widget.onDateLongPress,
-            ),
+      columnWidth: widget.columnWidth,
+      visibleDays: visibleDays,
+      hourGutter: widget.hourGutter,
+      lanes: lanes,
+      selectedDate: widget.selectedDate,
+      onDateSelected: widget.onDateSelected,
+      onDateLongPress: widget.onDateLongPress,
+      highlightSelectedDay: widget.highlightSelectedDay,
+      controller: widget.controller,
+      gestures: _horizontalCarouselGestures,
+    );
+
+    final lockVertical = _resizeActive || widget.forceFullHourAxis;
+
+    Widget timedViewport = Listener(
+      onPointerDown: _onPinchPointerDown,
+      onPointerMove: _onPinchPointerMove,
+      onPointerUp: _onPinchPointerUp,
+      onPointerCancel: _onPinchPointerUp,
+      onPointerSignal: _onTimedPointerSignal,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final viewport = constraints.maxHeight;
+          final bodyHeight = allDayHeight + _axis.totalHeight;
+          final labelWidth = kWeekCarouselHourOverlayWidth;
+          final contentHeight = bodyHeight < viewport ? viewport : bodyHeight;
+          final move = widget.move;
+          Widget hourLabels({
+            required bool dragging,
+            WeekDropPreview? preview,
+          }) {
+            return WeekHourLabels(
+              axis: _axis,
+              maxWidth: labelWidth,
+              liveMinutes: dragging ? null : _liveMinutes,
+              rangeStartMinutes: dragging
+                  ? preview?.startMinutes
+                  : widget.selectedSlot?.startMinutes,
+              rangeEndMinutes: dragging
+                  ? preview?.endMinutes
+                  : widget.selectedSlot?.endMinutes,
+            );
+          }
+
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: SingleChildScrollView(
+                    controller: _timedScroll,
+                    physics: const ClampingScrollPhysics(),
+                    child: SizedBox(height: contentHeight),
+                  ),
+                ),
+              ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: _timedScroll,
+                    builder: (context, child) {
+                      final offset = _timedScroll.hasClients
+                          ? _timedScroll.offset
+                          : 0.0;
+                      return ClipRect(
+                        child: Transform.translate(
+                          offset: Offset(0, allDayHeight - offset),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: RepaintBoundary(
+                      child: SizedBox(
+                        height: _axis.totalHeight,
+                        child: WeekHourGridLines(axis: _axis, monolithic: true),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              RawGestureDetector(
+                behavior: HitTestBehavior.translucent,
+                gestures: <Type, GestureRecognizerFactory>{
+                  if (!lockVertical)
+                    VerticalDragGestureRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                          VerticalDragGestureRecognizer
+                        >(() => VerticalDragGestureRecognizer(), (instance) {
+                          instance.onUpdate = _onTimedVerticalDragUpdate;
+                          instance.onEnd = _onTimedVerticalDragEnd;
+                        }),
+                },
+                child: Padding(
+                  padding: EdgeInsets.only(left: widget.hourGutter),
+                  child: ListView.builder(
+                    controller: widget.controller,
+                    scrollDirection: Axis.horizontal,
+                    padding: EdgeInsets.zero,
+                    cacheExtent: weekCarouselCacheExtent(widget.columnWidth),
+                    itemExtent: widget.columnWidth,
+                    itemCount: lanes.length,
+                    physics: _horizontalPhysics,
+                    itemBuilder: (context, laneIndex) {
+                      final lane = lanes[laneIndex];
+                      return KeyedSubtree(
+                        key: ValueKey(lane.date),
+                        child: _WeekCarouselTimedLane(
+                          viewportHeight: viewport,
+                          contentHeight: contentHeight,
+                          timedScroll: _timedScroll,
+                          child: _WeekCarouselHighlight(
+                            listenable: widget.highlightSelectedDay,
+                            builder: (highlight) => _WeekCarouselLaneColumn(
+                              date: lane.date,
+                              ghost: lane.ghost,
+                              axis: _axis,
+                              selectedDate: widget.selectedDate,
+                              highlightSelectedDay: highlight,
+                              events: eventsByDay[lane.date] ?? const [],
+                              activeProfileId: widget.activeProfileId,
+                              colorFilter: widget.colorFilter,
+                              profileSeedColors: widget.profileSeedColors,
+                              profileNamesById: widget.profileNamesById,
+                              onEditEvent: widget.onEditEvent,
+                              onEventUpdated: widget.onEventUpdated,
+                              onShiftQuickAction: widget.onShiftQuickAction,
+                              moveEnabled: dragEnabled || slotMoveEnabled,
+                              onResizeStarted: _beginResizeExpand,
+                              onHourAxisExpand: _beginAxisExpand,
+                              onEventResized: widget.onEventResized,
+                              onResizeEnded: _endResizeExpand,
+                              onResizeDragUpdate: _onResizeDragUpdate,
+                              onResizeApplyChanged: _onResizeApplyChanged,
+                              showDivider: laneIndex < lanes.length - 1,
+                              hideEmptyWeekHours: widget.hideEmptyWeekHours,
+                              forceFullHourAxis: _axisExpanded,
+                              dragSession: widget.dragSession,
+                              onEmptySlotTap: widget.onEmptySlotTap,
+                              selectedSlot: widget.selectedSlot,
+                              onSelectedSlotChanged:
+                                  widget.onSelectedSlotChanged,
+                              onLiveMinutesChanged: _setLiveMinutes,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: labelWidth,
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: WeekTimedScrollLayer(
+                      scrollController: _timedScroll,
+                      viewportHeight: viewport,
+                      bodyHeight: bodyHeight,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Positioned(
+                            top: allDayHeight,
+                            left: 0,
+                            width: labelWidth,
+                            height: _axis.totalHeight,
+                            child: move == null
+                                ? hourLabels(dragging: false)
+                                : ListenableBuilder(
+                                    listenable: move,
+                                    builder: (context, _) {
+                                      final dragging = move.active;
+                                      return hourLabels(
+                                        dragging: dragging,
+                                        preview: dragging ? move.preview : null,
+                                      );
+                                    },
+                                  ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: _CarouselNowLineOverlay(
+                    timedScroll: _timedScroll,
+                    horizontalScroll: widget.controller,
+                    viewportHeight: viewport,
+                    bodyHeight: bodyHeight,
+                    allDayHeight: allDayHeight,
+                    axis: _axis,
+                    lanes: lanes,
+                    columnWidth: widget.columnWidth,
+                    leftInset: widget.hourGutter,
+                  ),
+                ),
+              ),
+            ],
           );
         },
       ),
     );
-
-    Widget timedViewport = Listener(
-            onPointerDown: _onPinchPointerDown,
-            onPointerMove: _onPinchPointerMove,
-            onPointerUp: _onPinchPointerUp,
-            onPointerCancel: _onPinchPointerUp,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final viewport = constraints.maxHeight;
-                final bodyHeight = allDayHeight + _axis.totalHeight;
-                final labelWidth = weekHourLabelSlotWidth(_axis.hourHeight);
-                return Stack(
-                  children: [
-                    ScrollConfiguration(
-                      behavior: const AlmanacNoScrollbarBehavior(),
-                      child: SingleChildScrollView(
-                        controller: _timedScroll,
-                        physics: (_resizeActive || widget.forceFullHourAxis)
-                            ? const NeverScrollableScrollPhysics()
-                            : null,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(minHeight: viewport),
-                          child: Align(
-                            alignment: Alignment.bottomCenter,
-                            child: SizedBox(
-                              height: bodyHeight,
-                              child: Stack(
-                                children: [
-                                  Positioned(
-                                    top: allDayHeight,
-                                    left: 0,
-                                    right: 0,
-                                    height: _axis.totalHeight,
-                                    child: IgnorePointer(
-                                      child: WeekHourGridLines(
-                                        axis: _axis,
-                                        monolithic: true,
-                                      ),
-                                    ),
-                                  ),
-                                  ListView.builder(
-                                    controller: widget.controller,
-                                    scrollDirection: Axis.horizontal,
-                                    padding: EdgeInsets.zero,
-                                    cacheExtent: weekCarouselCacheExtent(
-                                      widget.columnWidth,
-                                    ),
-                                    itemExtent: widget.columnWidth,
-                                    itemCount: lanes.length,
-                                    physics: horizontalPhysics,
-                                    itemBuilder: (context, laneIndex) {
-                                      final lane = lanes[laneIndex];
-                                      return KeyedSubtree(
-                                        key: ValueKey(lane.date),
-                                        child: _WeekCarouselLaneColumn(
-                                          date: lane.date,
-                                          ghost: lane.ghost,
-                                          axis: _axis,
-                                          selectedDate: widget.selectedDate,
-                                          events:
-                                              eventsByDay[lane.date] ??
-                                              const [],
-                                          activeProfileId:
-                                              widget.activeProfileId,
-                                          colorFilter: widget.colorFilter,
-                                          profileSeedColors:
-                                              widget.profileSeedColors,
-                                          profileNamesById:
-                                              widget.profileNamesById,
-                                          onDateSelected: widget.onDateSelected,
-                                          onDateLongPress:
-                                              widget.onDateLongPress,
-                                          onEditEvent: widget.onEditEvent,
-                                          onEventUpdated: widget.onEventUpdated,
-                                          onShiftQuickAction:
-                                              widget.onShiftQuickAction,
-                                          moveEnabled:
-                                              dragEnabled && !lane.ghost,
-                                          onResizeStarted: _beginResizeExpand,
-                                          onHourAxisExpand: _beginAxisExpand,
-                                          onEventResized: widget.onEventResized,
-                                          onResizeEnded: _endResizeExpand,
-                                          onResizeDragUpdate:
-                                              _onResizeDragUpdate,
-                                          onResizeApplyChanged:
-                                              _onResizeApplyChanged,
-                                          showDivider:
-                                              laneIndex < lanes.length - 1,
-                                          hideEmptyWeekHours:
-                                              widget.hideEmptyWeekHours,
-                                          forceFullHourAxis: _axisExpanded,
-                                          dragSession: widget.dragSession,
-                                          onEmptySlotTap: widget.onEmptySlotTap,
-                                          selectedSlot: widget.selectedSlot,
-                                          onSelectedSlotChanged:
-                                              widget.onSelectedSlotChanged,
-                                          onLiveMinutesChanged: _setLiveMinutes,
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 0,
-                      top: 0,
-                      bottom: 0,
-                      width: labelWidth,
-                      child: IgnorePointer(
-                        child: WeekTimedScrollLayer(
-                          scrollController: _timedScroll,
-                          viewportHeight: viewport,
-                          bodyHeight: bodyHeight,
-                          child: Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              Positioned(
-                                top: allDayHeight,
-                                left: 0,
-                                width: labelWidth,
-                                height: _axis.totalHeight,
-                                child: WeekHourLabels(
-                                  axis: _axis,
-                                  liveMinutes: _liveMinutes,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: _CarouselNowLineOverlay(
-                          timedScroll: _timedScroll,
-                          horizontalScroll: widget.controller,
-                          viewportHeight: viewport,
-                          bodyHeight: bodyHeight,
-                          allDayHeight: allDayHeight,
-                          axis: _axis,
-                          lanes: lanes,
-                          columnWidth: widget.columnWidth,
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-        );
 
     final move = widget.move;
     if (move != null) {
@@ -777,6 +966,7 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
         axis: _axis,
         dates: [for (final lane in lanes) lane.date],
         columnWidth: widget.columnWidth,
+        leftInset: widget.hourGutter,
         timedScroll: _timedScroll,
         horizontalScroll: widget.controller,
         allDayHeight: allDayHeight,
@@ -800,10 +990,7 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
     }
 
     Widget timedCarousel = Expanded(
-      child: KeyedSubtree(
-        key: _viewportBoxKey,
-        child: timedViewport,
-      ),
+      child: KeyedSubtree(key: _viewportBoxKey, child: timedViewport),
     );
 
     Widget carousel = SizedBox(
@@ -821,7 +1008,104 @@ class WeekCarouselUnifiedState extends State<WeekCarouselUnified> {
       );
     }
 
-    return carousel;
+    return ScrollConfiguration(
+      behavior: const AlmanacNoScrollbarBehavior(),
+      child: carousel,
+    );
+  }
+}
+
+/// Sticky date badges that follow the timed ListView's ScrollPosition.
+class _WeekCarouselDateStrip extends StatelessWidget {
+  const _WeekCarouselDateStrip({
+    required this.height,
+    required this.columnWidth,
+    required this.visibleDays,
+    required this.lanes,
+    required this.selectedDate,
+    required this.onDateSelected,
+    this.onDateLongPress,
+    this.highlightSelectedDay,
+    this.controller,
+    this.gestures = const {},
+    this.hourGutter = 0,
+  });
+
+  final double height;
+  final double columnWidth;
+  final int visibleDays;
+  final double hourGutter;
+  final List<({DateTime date, bool ghost})> lanes;
+  final DateTime selectedDate;
+  final ValueChanged<DateTime> onDateSelected;
+  final ValueChanged<DateTime>? onDateLongPress;
+  final ValueListenable<bool>? highlightSelectedDay;
+  final ScrollController? controller;
+  final Map<Type, GestureRecognizerFactory> gestures;
+
+  @override
+  Widget build(BuildContext context) {
+    final listenable = controller;
+    Widget strip = SizedBox(
+      height: height,
+      child: listenable == null
+          ? _buildStrip(0)
+          : AnimatedBuilder(
+              animation: listenable,
+              builder: (context, _) {
+                final offset = listenable.hasClients ? listenable.offset : 0.0;
+                return _buildStrip(offset);
+              },
+            ),
+    );
+    if (gestures.isEmpty) return strip;
+    return RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: gestures,
+      child: strip,
+    );
+  }
+
+  Widget _buildStrip(double offset) {
+    if (columnWidth <= 0 || lanes.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final leftIndex = (offset / columnWidth).floor();
+    final first = (leftIndex - 1).clamp(0, lanes.length - 1);
+    final last = (leftIndex + visibleDays + 2).clamp(0, lanes.length);
+    final painted = <int>[
+      for (var i = first; i < last; i++)
+        if (i * columnWidth - offset >= -0.5) i,
+    ];
+    return Padding(
+      padding: EdgeInsets.only(left: hourGutter),
+      child: ClipRect(
+        child: Stack(
+          clipBehavior: Clip.hardEdge,
+          children: [
+            for (final i in painted)
+              Positioned(
+                key: ValueKey('strip-${lanes[i].date}'),
+                left: i * columnWidth - offset,
+                top: 0,
+                bottom: 0,
+                width: columnWidth,
+                child: _WeekCarouselHighlight(
+                  listenable: highlightSelectedDay,
+                  builder: (highlight) => _WeekCarouselStripCell(
+                    date: lanes[i].date,
+                    ghost: lanes[i].ghost,
+                    selectedDate: selectedDate,
+                    highlightSelectedDay: highlight,
+                    onDateSelected: onDateSelected,
+                    onDateLongPress: onDateLongPress,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -835,6 +1119,7 @@ class _CarouselNowLineOverlay extends StatelessWidget {
     required this.axis,
     required this.lanes,
     required this.columnWidth,
+    this.leftInset = 0,
   });
 
   final ScrollController timedScroll;
@@ -845,6 +1130,7 @@ class _CarouselNowLineOverlay extends StatelessWidget {
   final WeekHourAxis axis;
   final List<({DateTime date, bool ghost})> lanes;
   final double columnWidth;
+  final double leftInset;
 
   @override
   Widget build(BuildContext context) {
@@ -863,7 +1149,7 @@ class _CarouselNowLineOverlay extends StatelessWidget {
         final hOffset = horizontalScroll != null && horizontalScroll!.hasClients
             ? horizontalScroll!.offset
             : 0.0;
-        final left = todayIndex * columnWidth - hOffset;
+        final left = leftInset + todayIndex * columnWidth - hOffset;
         return WeekTimedScrollLayer(
           scrollController: timedScroll,
           viewportHeight: viewportHeight,
@@ -886,6 +1172,64 @@ class _CarouselNowLineOverlay extends StatelessWidget {
   }
 }
 
+class _WeekCarouselHighlight extends StatelessWidget {
+  const _WeekCarouselHighlight({
+    required this.listenable,
+    required this.builder,
+  });
+
+  final ValueListenable<bool>? listenable;
+  final Widget Function(bool highlight) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    if (listenable == null) return builder(true);
+    return ValueListenableBuilder<bool>(
+      valueListenable: listenable!,
+      builder: (context, highlight, _) => builder(highlight),
+    );
+  }
+}
+
+class _WeekCarouselTimedLane extends StatelessWidget {
+  const _WeekCarouselTimedLane({
+    required this.viewportHeight,
+    required this.contentHeight,
+    required this.timedScroll,
+    required this.child,
+  });
+
+  final double viewportHeight;
+  final double contentHeight;
+  final ScrollController timedScroll;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: viewportHeight,
+      child: ClipRect(
+        child: AnimatedBuilder(
+          animation: timedScroll,
+          builder: (context, laneChild) {
+            final offset = timedScroll.hasClients ? timedScroll.offset : 0.0;
+            return OverflowBox(
+              alignment: Alignment.topCenter,
+              minHeight: contentHeight,
+              maxHeight: contentHeight,
+              child: Transform.translate(
+                offset: Offset(0, -offset),
+                child: SizedBox(height: contentHeight, child: laneChild),
+              ),
+            );
+          },
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
 class _WeekCarouselStripCell extends StatelessWidget {
   const _WeekCarouselStripCell({
     required this.date,
@@ -893,6 +1237,7 @@ class _WeekCarouselStripCell extends StatelessWidget {
     required this.selectedDate,
     required this.onDateSelected,
     this.onDateLongPress,
+    this.highlightSelectedDay = true,
   });
 
   final DateTime date;
@@ -900,13 +1245,17 @@ class _WeekCarouselStripCell extends StatelessWidget {
   final DateTime selectedDate;
   final ValueChanged<DateTime> onDateSelected;
   final ValueChanged<DateTime>? onDateLongPress;
+  final bool highlightSelectedDay;
 
   @override
   Widget build(BuildContext context) {
     Widget cell = CalendarDayBadge(
       key: ValueKey('carousel-strip-${date.toIso8601String()}'),
       date: date,
-      selected: !ghost && isSameCalendarDay(date, selectedDate),
+      selected:
+          highlightSelectedDay &&
+          !ghost &&
+          isSameCalendarDay(date, selectedDate),
       onTap: () => onDateSelected(date),
       onLongPress: onDateLongPress == null
           ? null
@@ -927,13 +1276,12 @@ class _WeekCarouselLaneColumn extends StatelessWidget {
     required this.ghost,
     required this.axis,
     required this.selectedDate,
+    this.highlightSelectedDay = true,
     required this.events,
     required this.activeProfileId,
     required this.colorFilter,
     required this.profileSeedColors,
     required this.profileNamesById,
-    required this.onDateSelected,
-    required this.onDateLongPress,
     required this.onEditEvent,
     required this.onEventUpdated,
     this.onShiftQuickAction,
@@ -958,13 +1306,12 @@ class _WeekCarouselLaneColumn extends StatelessWidget {
   final bool ghost;
   final WeekHourAxis axis;
   final DateTime selectedDate;
+  final bool highlightSelectedDay;
   final List<AppEvent> events;
   final String activeProfileId;
   final Set<int> colorFilter;
   final Map<String, Color> profileSeedColors;
   final Map<String, String> profileNamesById;
-  final ValueChanged<DateTime> onDateSelected;
-  final ValueChanged<DateTime>? onDateLongPress;
   final ValueChanged<AppEvent> onEditEvent;
   final ValueChanged<AppEvent>? onEventUpdated;
   final ShiftQuickActionCallback? onShiftQuickAction;
@@ -989,34 +1336,38 @@ class _WeekCarouselLaneColumn extends StatelessWidget {
     final eventsColumn = WeekDayColumn(
       date: date,
       events: events,
-      selected: !ghost && isSameCalendarDay(date, selectedDate),
+      selected:
+          highlightSelectedDay &&
+          !ghost &&
+          isSameCalendarDay(date, selectedDate),
       activeProfileId: activeProfileId,
       colorFilter: colorFilter,
       profileSeedColors: profileSeedColors,
       profileNamesById: profileNamesById,
-      onEditEvent: ghost ? (_) {} : onEditEvent,
-      onEventUpdated: ghost ? null : onEventUpdated,
-      onShiftQuickAction: ghost ? null : onShiftQuickAction,
+      onEditEvent: onEditEvent,
+      onEventUpdated: onEventUpdated,
+      onShiftQuickAction: onShiftQuickAction,
       moveEnabled: moveEnabled,
-      onResizeStarted: ghost ? null : onResizeStarted,
-      onHourAxisExpand: ghost ? null : onHourAxisExpand,
-      onEventResized: ghost ? null : onEventResized,
-      onResizeEnded: ghost ? null : onResizeEnded,
-      onResizeDragUpdate: ghost ? null : onResizeDragUpdate,
-      onResizeApplyChanged: ghost ? null : onResizeApplyChanged,
+      onResizeStarted: onResizeStarted,
+      onHourAxisExpand: onHourAxisExpand,
+      onEventResized: onEventResized,
+      onResizeEnded: onResizeEnded,
+      onResizeDragUpdate: onResizeDragUpdate,
+      onResizeApplyChanged: onResizeApplyChanged,
       showDivider: showDivider,
       axis: axis,
       scrollTimedGrid: false,
       showHourLabels: false,
+      showSlotTimeLabel: false,
       paintHourLines: false,
       showNowLine: false,
       hideEmptyWeekHours: hideEmptyWeekHours,
       forceFullHourAxis: forceFullHourAxis,
       dragSession: dragSession,
-      onEmptySlotTap: ghost ? null : onEmptySlotTap,
-      selectedSlot: ghost ? null : selectedSlot,
-      onSelectedSlotChanged: ghost ? null : onSelectedSlotChanged,
-      onLiveMinutesChanged: ghost ? null : onLiveMinutesChanged,
+      onEmptySlotTap: onEmptySlotTap,
+      selectedSlot: selectedSlot,
+      onSelectedSlotChanged: onSelectedSlotChanged,
+      onLiveMinutesChanged: onLiveMinutesChanged,
     );
 
     Widget column = eventsColumn;
@@ -1031,13 +1382,6 @@ class _WeekCarouselLaneColumn extends StatelessWidget {
       column = RepaintBoundary(child: column);
     }
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onTap: () => onDateSelected(date),
-      onLongPress: onDateLongPress == null
-          ? null
-          : () => onDateLongPress!(date),
-      child: column,
-    );
+    return column;
   }
 }

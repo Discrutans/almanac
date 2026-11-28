@@ -3,16 +3,21 @@ import '../../../data/events/event_overlap.dart';
 import '../../../data/events/recurrence_exdate.dart';
 import '../../../data/events/recurrence_engine.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/ui/almanac_dialogs.dart';
 import '../../../core/ui/almanac_sheets.dart';
 import '../../../core/theme/almanac_tokens.dart';
 import '../../../core/ui/almanac_buttons.dart';
+import '../../../core/ui/almanac_segmented_bar.dart';
 import '../../../core/ui/almanac_form_panel.dart';
 import '../../../core/ui/almanac_time_field.dart';
 import '../../calendar_event_index.dart';
 import '../../calendar_types.dart';
 import '../../note_attachment.dart';
+import '../../event_time_interval.dart';
 import '../../event_time_utils.dart';
+import 'event_create_form_layout.dart';
 import 'event_entry_form_body.dart';
+import 'extra_time_windows_editor.dart';
 import 'event_color_swatches.dart';
 import 'event_form_parsing.dart';
 import 'checklist_editor.dart';
@@ -26,6 +31,7 @@ typedef EditEventSaveCallback =
       RecurrenceEditScope recurrenceScope,
     });
 
+/// Проверено 2026-11-03: не менять без явного запроса.
 /// Диалог редактирования записи календаря.
 class EditEventDialog extends StatefulWidget {
   const EditEventDialog({
@@ -38,6 +44,8 @@ class EditEventDialog extends StatefulWidget {
     this.allowDelete = true,
     this.allowRevertOverride = false,
     this.onCancel,
+    this.onDismiss,
+    this.embedded = false,
   });
 
   final AppEvent event;
@@ -50,6 +58,8 @@ class EditEventDialog extends StatefulWidget {
 
   /// Если задано, «Отмена» возвращает к просмотру вместо закрытия панели.
   final VoidCallback? onCancel;
+  final VoidCallback? onDismiss;
+  final bool embedded;
 
   static Future<void> show({
     required BuildContext context,
@@ -78,11 +88,12 @@ class EditEventDialog extends StatefulWidget {
   }
 
   @override
-  State<EditEventDialog> createState() => _EditEventDialogState();
+  State<EditEventDialog> createState() => EditEventDialogState();
 }
 
-class _EditEventDialogState extends State<EditEventDialog>
+class EditEventDialogState extends State<EditEventDialog>
     with _EditEventDialogActions {
+  Future<void> submit() => _save();
   static bool _isPresetColor(Color color) {
     final value = color.toARGB32();
     return EventColorPresets.swatches.any(
@@ -101,8 +112,7 @@ class _EditEventDialogState extends State<EditEventDialog>
       return event.hasPomodoro || !_isPresetColor(event.color);
     }
     return event.kind == CalendarEntryKind.event &&
-        (event.reminderMinutesBefore != null ||
-            event.overtimeMinutes != null ||
+        (event.overtimeMinutes != null ||
             event.shiftSkipped ||
             event.unpaidMinutes != null ||
             event.hasFinanceMarker ||
@@ -126,6 +136,13 @@ class _EditEventDialogState extends State<EditEventDialog>
     );
     _startController = TextEditingController(text: widget.event.startTime);
     _endController = TextEditingController(text: widget.event.endTime);
+    _extraWindows = [
+      for (final window in widget.event.extraIntervals)
+        ExtraTimeWindowControllers(
+          start: window.startTime,
+          end: window.endTime,
+        ),
+    ];
     _notesController = TextEditingController(text: widget.event.notes ?? '');
     _incomeController = TextEditingController(
       text: widget.event.incomeAmount == null
@@ -156,6 +173,22 @@ class _EditEventDialogState extends State<EditEventDialog>
     _isGift = widget.event.isGift;
     _showMoreOptions = _hasAdvancedFields(widget.event);
     _recurrenceEditScope = RecurrenceEditScope.wholeSeries;
+    _isUndated = widget.event.isUndated;
+    _allDay =
+        widget.event.kind == CalendarEntryKind.event &&
+        widget.event.startTime.trim().isEmpty;
+    final localStart = widget.event.start.toLocal();
+    final localEnd = widget.event.end.toLocal();
+    _startDate = DateTime(localStart.year, localStart.month, localStart.day);
+    var endDay = DateTime(localEnd.year, localEnd.month, localEnd.day);
+    if (_allDay &&
+        localEnd.hour == 0 &&
+        localEnd.minute == 0 &&
+        localEnd.second == 0 &&
+        endDay.isAfter(_startDate)) {
+      endDay = endDay.subtract(const Duration(days: 1));
+    }
+    _endDate = endDay;
     _startController.addListener(_onTimeFieldsChanged);
     _endController.addListener(_onTimeFieldsChanged);
   }
@@ -169,6 +202,8 @@ class _EditEventDialogState extends State<EditEventDialog>
     if (_kind != CalendarEntryKind.event) return null;
 
     final eventDate = calendarDayKey(widget.event.start);
+
+    if (_allDay && !_isScheduleEvent) return null;
 
     if (_isScheduleEvent) {
       final start = parseAlmanacTime(_startController.text);
@@ -208,11 +243,27 @@ class _EditEventDialogState extends State<EditEventDialog>
     );
     if (parsed == null) return null;
 
-    final range = buildPersonalEventDateTimeRange(
-      day: eventDate,
-      start: parsed.start,
-      end: parsed.end,
+    final startDateTime = DateTime(
+      _startDate.year,
+      _startDate.month,
+      _startDate.day,
+      parsed.start.hour,
+      parsed.start.minute,
     );
+    final DateTime endDateTime;
+    if (parsed.end == null) {
+      endDateTime = startDateTime.add(openEndedEventDuration);
+    } else {
+      endDateTime = DateTime(
+        _endDate.year,
+        _endDate.month,
+        _endDate.day,
+        parsed.end!.hour,
+        parsed.end!.minute,
+      );
+      if (!endDateTime.isAfter(startDateTime)) return null;
+    }
+    final range = DateTimeRange(start: startDateTime, end: endDateTime);
     final excludeId = widget.event.isRecurrenceOccurrence
         ? null
         : widget.event.id;
@@ -239,6 +290,9 @@ class _EditEventDialogState extends State<EditEventDialog>
     _titleController.dispose();
     _startController.dispose();
     _endController.dispose();
+    for (final extra in _extraWindows) {
+      extra.dispose();
+    }
     _notesController.dispose();
     _incomeController.dispose();
     _pomodoroWorkController.dispose();
@@ -251,13 +305,31 @@ class _EditEventDialogState extends State<EditEventDialog>
   void _onKindChanged(CalendarEntryKind kind) {
     setState(() {
       _kind = kind;
+      if (kind == CalendarEntryKind.event) {
+        _isUndated = false;
+      }
       if (kind != CalendarEntryKind.event) {
         _recurrence = RecurrencePreset.none;
         _recurrenceUntil = null;
         _reminderMinutesBefore = null;
         _isGift = false;
+        _allDay = false;
       }
     });
+  }
+
+  Future<void> _pickFormDate({
+    required DateTime initial,
+    required ValueChanged<DateTime> onChanged,
+  }) async {
+    final picked = await showAlmanacDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    onChanged(DateTime(picked.year, picked.month, picked.day));
   }
 
   @override
@@ -279,20 +351,19 @@ class _EditEventDialogState extends State<EditEventDialog>
               ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: AlmanacSpacing.xs),
-            SegmentedButton<RecurrenceEditScope>(
-              segments: [
-                ButtonSegment(
-                  value: RecurrenceEditScope.thisOccurrenceOnly,
-                  label: Text(l10n.editThisOccurrence),
-                ),
-                ButtonSegment(
-                  value: RecurrenceEditScope.wholeSeries,
-                  label: Text(l10n.editWholeSeries),
-                ),
+            AlmanacSegmentedBar<RecurrenceEditScope>(
+              values: const [
+                RecurrenceEditScope.thisOccurrenceOnly,
+                RecurrenceEditScope.wholeSeries,
               ],
-              selected: {_recurrenceEditScope},
-              onSelectionChanged: (selection) {
-                setState(() => _recurrenceEditScope = selection.first);
+              selected: _recurrenceEditScope,
+              onChanged: (value) {
+                setState(() => _recurrenceEditScope = value);
+              },
+              labelOf: (value) => switch (value) {
+                RecurrenceEditScope.thisOccurrenceOnly =>
+                  l10n.editThisOccurrence,
+                RecurrenceEditScope.wholeSeries => l10n.editWholeSeries,
               },
             ),
             const SizedBox(height: AlmanacSpacing.sm),
@@ -339,73 +410,156 @@ class _EditEventDialogState extends State<EditEventDialog>
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
-          EventEntryFormBody(
-            kind: _kind,
-            titleController: _titleController,
-            startController: _startController,
-            endController: _endController,
-            notesController: _notesController,
-            incomeController: _incomeController,
-            pomodoroWorkController: _pomodoroWorkController,
-            pomodoroBreakController: _pomodoroBreakController,
-            overtimeController: _overtimeController,
-            unpaidMinutesController: _unpaidMinutesController,
-            selectedColor: _selectedColor,
-            onColorChanged: (color) => setState(() => _selectedColor = color),
-            checklist: _checklist,
-            onChecklistChanged: (items) => setState(() => _checklist = items),
-            checklistEditorKey: _checklistEditorKey,
-            attachments: _attachments,
-            onAttachmentsChanged: (attachments) =>
-                setState(() => _attachments = attachments),
-            attachmentsEventId: widget.event.id,
-            onAttachmentsError: (message) => setState(() => _error = message),
-            pomodoroEnabled: _pomodoroEnabled,
-            onPomodoroEnabledChanged: (value) =>
-                setState(() => _pomodoroEnabled = value),
-            recurrence: _recurrence,
-            onRecurrenceChanged: (value) => setState(() {
-              _recurrence = value;
-              if (value == RecurrencePreset.none) {
-                _recurrenceUntil = null;
-              }
-            }),
-            recurrenceUntil: _recurrenceUntil,
-            onRecurrenceUntilChanged: (value) =>
-                setState(() => _recurrenceUntil = value),
-            recurrenceFirstDate: calendarDayKey(widget.event.start),
-            customRrule: _recurrence == RecurrencePreset.custom
-                ? RecurrenceExdateCodec.baseRrule(widget.event.rrule)
-                : null,
-            isGift: _isGift,
-            onGiftChanged: (value) => setState(() => _isGift = value),
-            reminderMinutesBefore: _reminderMinutesBefore,
-            onReminderChanged: (value) =>
-                setState(() => _reminderMinutesBefore = value),
-            showMoreOptions: _showMoreOptions,
-            onToggleMoreOptions: () =>
-                setState(() => _showMoreOptions = !_showMoreOptions),
-            showKindSelector: !_isScheduleEvent,
-            onKindChanged: _isScheduleEvent ? null : _onKindChanged,
-            isScheduleEvent: _isScheduleEvent,
-            shiftSkipped: _shiftSkipped,
-            onShiftSkippedChanged: _isScheduleEvent
-                ? (value) {
-                    setState(() {
-                      _shiftSkipped = value;
-                      if (value) {
-                        _overtimeController.clear();
-                        _unpaidMinutesController.clear();
-                      }
-                    });
+          if (_isScheduleEvent)
+            EventEntryFormBody(
+              kind: _kind,
+              titleController: _titleController,
+              startController: _startController,
+              endController: _endController,
+              notesController: _notesController,
+              incomeController: _incomeController,
+              pomodoroWorkController: _pomodoroWorkController,
+              pomodoroBreakController: _pomodoroBreakController,
+              overtimeController: _overtimeController,
+              unpaidMinutesController: _unpaidMinutesController,
+              selectedColor: _selectedColor,
+              onColorChanged: (color) => setState(() => _selectedColor = color),
+              checklist: _checklist,
+              onChecklistChanged: (items) => setState(() => _checklist = items),
+              checklistEditorKey: _checklistEditorKey,
+              attachments: _attachments,
+              onAttachmentsChanged: (attachments) =>
+                  setState(() => _attachments = attachments),
+              attachmentsEventId: widget.event.id,
+              onAttachmentsError: (message) => setState(() => _error = message),
+              pomodoroEnabled: _pomodoroEnabled,
+              onPomodoroEnabledChanged: (value) =>
+                  setState(() => _pomodoroEnabled = value),
+              recurrence: _recurrence,
+              onRecurrenceChanged: (value) => setState(() {
+                _recurrence = value;
+                if (value == RecurrencePreset.none) {
+                  _recurrenceUntil = null;
+                }
+              }),
+              recurrenceUntil: _recurrenceUntil,
+              onRecurrenceUntilChanged: (value) =>
+                  setState(() => _recurrenceUntil = value),
+              recurrenceFirstDate: calendarDayKey(widget.event.start),
+              isGift: _isGift,
+              onGiftChanged: (value) => setState(() => _isGift = value),
+              reminderMinutesBefore: _reminderMinutesBefore,
+              onReminderChanged: (value) =>
+                  setState(() => _reminderMinutesBefore = value),
+              showMoreOptions: _showMoreOptions,
+              onToggleMoreOptions: () =>
+                  setState(() => _showMoreOptions = !_showMoreOptions),
+              isScheduleEvent: true,
+              shiftSkipped: _shiftSkipped,
+              onShiftSkippedChanged: (value) {
+                setState(() {
+                  _shiftSkipped = value;
+                  if (value) {
+                    _overtimeController.clear();
+                    _unpaidMinutesController.clear();
                   }
-                : null,
-            endTimeOptional: !_isScheduleEvent,
-            showNotesInMoreOptions: !_isScheduleEvent,
-            showRecurrence:
-                !_isScheduleEvent &&
-                _recurrenceEditScope == RecurrenceEditScope.wholeSeries,
-          ),
+                });
+              },
+              endTimeOptional: false,
+              showRecurrence: false,
+              extraWindows: _extraWindows,
+              onAddExtraWindow: () => setState(
+                () => _extraWindows.add(ExtraTimeWindowControllers()),
+              ),
+              onRemoveExtraWindow: (index) => setState(() {
+                _extraWindows.removeAt(index).dispose();
+              }),
+            )
+          else
+            EventCreateFormLayout(
+              kind: _kind,
+              profiles: const [],
+              selectedProfileId: widget.event.contextProfileId ?? '',
+              onProfileChanged: (_) {},
+              titleController: _titleController,
+              startController: _startController,
+              endController: _endController,
+              notesController: _notesController,
+              incomeController: _incomeController,
+              selectedColor: _selectedColor,
+              onColorChanged: (color) => setState(() => _selectedColor = color),
+              checklist: _checklist,
+              onChecklistChanged: (items) => setState(() => _checklist = items),
+              checklistEditorKey: _checklistEditorKey,
+              attachments: _attachments,
+              onAttachmentsChanged: (attachments) =>
+                  setState(() => _attachments = attachments),
+              attachmentsEventId: widget.event.id,
+              onAttachmentsError: (message) => setState(() => _error = message),
+              recurrence: _recurrence,
+              onRecurrenceChanged: (value) => setState(() {
+                _recurrence = value;
+                if (value == RecurrencePreset.none) {
+                  _recurrenceUntil = null;
+                }
+              }),
+              recurrenceUntil: _recurrenceUntil,
+              onRecurrenceUntilChanged: (value) =>
+                  setState(() => _recurrenceUntil = value),
+              recurrenceFirstDate: _startDate,
+              customRrule: _recurrence == RecurrencePreset.custom
+                  ? RecurrenceExdateCodec.baseRrule(widget.event.rrule)
+                  : null,
+              isGift: _isGift,
+              onGiftChanged: (value) => setState(() => _isGift = value),
+              reminderMinutesBefore: _reminderMinutesBefore,
+              onReminderChanged: (value) =>
+                  setState(() => _reminderMinutesBefore = value),
+              onKindChanged: _onKindChanged,
+              startDate: _startDate,
+              endDate: _endDate,
+              onStartDateChanged: (date) {
+                setState(() {
+                  _startDate = date;
+                  if (_endDate.isBefore(_startDate)) {
+                    _endDate = _startDate;
+                  }
+                });
+              },
+              onEndDateChanged: (date) => setState(() => _endDate = date),
+              allDay: _allDay,
+              onAllDayChanged: (value) {
+                setState(() {
+                  _allDay = value;
+                  if (value) {
+                    _reminderMinutesBefore = null;
+                  }
+                });
+              },
+              onPickDate: _pickFormDate,
+              autofocusNote: _kind == CalendarEntryKind.note,
+              autofocusTitle: _kind != CalendarEntryKind.note,
+              isUndated: _isUndated,
+              onUndatedChanged: (value) => setState(() => _isUndated = value),
+              showMoreOptions: _showMoreOptions,
+              onToggleMoreOptions: () =>
+                  setState(() => _showMoreOptions = !_showMoreOptions),
+              pomodoroEnabled: _pomodoroEnabled,
+              onPomodoroEnabledChanged: (value) =>
+                  setState(() => _pomodoroEnabled = value),
+              pomodoroWorkController: _pomodoroWorkController,
+              pomodoroBreakController: _pomodoroBreakController,
+              showKindSelector: true,
+              showRecurrence:
+                  _recurrenceEditScope == RecurrenceEditScope.wholeSeries,
+              extraWindows: _extraWindows,
+              onAddExtraWindow: () => setState(
+                () => _extraWindows.add(ExtraTimeWindowControllers()),
+              ),
+              onRemoveExtraWindow: (index) => setState(() {
+                _extraWindows.removeAt(index).dispose();
+              }),
+            ),
           if (overlapWarning != null) ...[
             const SizedBox(height: AlmanacSpacing.sm),
             Text(
@@ -421,60 +575,60 @@ class _EditEventDialogState extends State<EditEventDialog>
           ],
         ],
       ),
-      actions: AlmanacDialogActions(
-        children: [
-          if (widget.allowRevertOverride && widget.onRevertOverride != null)
-            TextButton(
-              onPressed: (_isSaving || _isDeleting) ? null : _confirmRevert,
-              child: _isDeleting
-                  ? SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colorScheme.primary,
-                      ),
-                    )
-                  : Text(l10n.revertScheduleOverride),
+      actions: widget.embedded
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.allowRevertOverride &&
+                    widget.onRevertOverride != null)
+                  TextButton(
+                    onPressed: (_isSaving || _isDeleting)
+                        ? null
+                        : _confirmRevert,
+                    child: _isDeleting
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colorScheme.primary,
+                            ),
+                          )
+                        : Text(l10n.revertScheduleOverride),
+                  ),
+                if (widget.allowDelete &&
+                    !_isScheduleEvent &&
+                    widget.onDelete != null)
+                  TextButton(
+                    onPressed: (_isSaving || _isDeleting)
+                        ? null
+                        : _confirmDelete,
+                    style: TextButton.styleFrom(
+                      foregroundColor: context.almanacColors.danger,
+                    ),
+                    child: _isDeleting
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: context.almanacColors.danger,
+                            ),
+                          )
+                        : Text(l10n.deleteEvent),
+                  ),
+                if (widget.onCancel != null)
+                  TextButton(
+                    onPressed: (_isSaving || _isDeleting)
+                        ? null
+                        : widget.onCancel,
+                    child: Text(l10n.cancel),
+                  ),
+                AlmanacDoneButton(onPressed: () => _save()),
+              ],
             ),
-          if (widget.allowDelete &&
-              !_isScheduleEvent &&
-              widget.onDelete != null)
-            TextButton(
-              onPressed: (_isSaving || _isDeleting) ? null : _confirmDelete,
-              style: TextButton.styleFrom(
-                foregroundColor: context.almanacColors.danger,
-              ),
-              child: _isDeleting
-                  ? SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: context.almanacColors.danger,
-                      ),
-                    )
-                  : Text(l10n.deleteEvent),
-            ),
-          TextButton(
-            onPressed: (_isSaving || _isDeleting)
-                ? null
-                : () {
-                    if (widget.onCancel != null) {
-                      widget.onCancel!();
-                    } else {
-                      Navigator.pop(context);
-                    }
-                  },
-            child: Text(l10n.cancel),
-          ),
-          AlmanacAsyncFilledButton(
-            label: l10n.save,
-            isLoading: _isSaving,
-            onPressed: (_isSaving || _isDeleting) ? null : _save,
-          ),
-        ],
-      ),
     );
   }
 }

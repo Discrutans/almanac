@@ -11,6 +11,7 @@ class AlmanacSegmentedBar<T> extends StatelessWidget {
     required this.labelOf,
     this.iconOf,
     this.enabled = true,
+    this.allowReselect = false,
     this.height = AlmanacFieldLayout.height,
   });
 
@@ -20,6 +21,7 @@ class AlmanacSegmentedBar<T> extends StatelessWidget {
   final String Function(T value) labelOf;
   final IconData? Function(T value)? iconOf;
   final bool enabled;
+  final bool allowReselect;
   final double height;
 
   @override
@@ -45,6 +47,7 @@ class AlmanacSegmentedBar<T> extends StatelessWidget {
           ),
           child: ClipRRect(
             borderRadius: AlmanacRadius.input,
+            clipBehavior: Clip.hardEdge,
             child: SizedBox(
               height: height,
               child: Stack(
@@ -65,10 +68,10 @@ class AlmanacSegmentedBar<T> extends StatelessWidget {
                             boxShadow: [
                               BoxShadow(
                                 color: highlight.accentEnd.withValues(
-                                  alpha: 0.28,
+                                  alpha: 0.22,
                                 ),
-                                blurRadius: 12,
-                                offset: const Offset(0, 4),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
                               ),
                             ],
                           ),
@@ -85,6 +88,7 @@ class AlmanacSegmentedBar<T> extends StatelessWidget {
                             child: _Segment(
                               selected: item == selected,
                               enabled: enabled,
+                              allowReselect: allowReselect,
                               label: labelOf(item),
                               icon: iconOf?.call(item),
                               onTap: () => onChanged(item),
@@ -143,6 +147,7 @@ class _SlidingHighlightState extends State<_SlidingHighlight> {
         return Transform.translate(
           offset: Offset(value, 0),
           transformHitTests: false,
+          filterQuality: FilterQuality.none,
           child: SizedBox(
             width: widget.width,
             height: widget.height,
@@ -162,10 +167,12 @@ class _Segment extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.icon,
+    this.allowReselect = false,
   });
 
   final bool selected;
   final bool enabled;
+  final bool allowReselect;
   final String label;
   final IconData? icon;
   final VoidCallback onTap;
@@ -181,7 +188,7 @@ class _Segment extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: !enabled || selected ? null : onTap,
+        onTap: !enabled || (selected && !allowReselect) ? null : onTap,
         borderRadius: AlmanacRadius.input,
         splashColor: highlight.accentStart.withValues(alpha: 0.12),
         child: Center(

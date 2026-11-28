@@ -1,13 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../localization/app_localizations.dart';
 import '../theme/almanac_motion.dart';
 import '../theme/almanac_tokens.dart';
-import 'adaptive.dart';
 import 'almanac_buttons.dart';
 import 'almanac_form_panel.dart';
 import 'almanac_panel_layout.dart';
+import 'almanac_scroll.dart';
 
 export 'almanac_panel_layout.dart';
 
@@ -44,6 +45,7 @@ Future<T?> showAlmanacSheet<T>({
   bool useSafeArea = true,
   AlmanacPanelSize size = AlmanacPanelSize.expanded,
   bool compactWidth = false,
+  bool scrollable = true,
 }) {
   final compactBottom =
       placement == AlmanacSheetPlacement.bottom &&
@@ -73,6 +75,7 @@ Future<T?> showAlmanacSheet<T>({
     size: size,
     compactWidth: compactWidth,
     useSafeArea: useSafeArea,
+    scrollable: scrollable,
   );
 }
 
@@ -89,6 +92,7 @@ Future<T?> _showAlmanacAnchoredSheet<T>({
   AlmanacPanelSize size = AlmanacPanelSize.expanded,
   bool compactWidth = false,
   bool useSafeArea = true,
+  bool scrollable = true,
 }) {
   final isTop = placement == AlmanacSheetPlacement.top;
   final screenWidth = MediaQuery.sizeOf(context).width;
@@ -115,13 +119,13 @@ Future<T?> _showAlmanacAnchoredSheet<T>({
     barrierColor: Colors.black54,
     transitionDuration: AlmanacDurations.smooth,
     pageBuilder: (context, animation, secondaryAnimation) {
-      final mq = MediaQuery.of(context);
+      final viewPadding = MediaQuery.viewPaddingOf(context);
       final fillBehindSystemBars =
           size == AlmanacPanelSize.cover && !useSafeArea;
-      final systemTop = AlmanacSystemInsets.top(mq);
-      final systemBottom = AlmanacSystemInsets.bottom(mq);
-      final systemLeft = AlmanacSystemInsets.left(mq);
-      final systemRight = AlmanacSystemInsets.right(mq);
+      final systemTop = viewPadding.top;
+      final systemBottom = viewPadding.bottom;
+      final systemLeft = viewPadding.left;
+      final systemRight = viewPadding.right;
       final paddedOuter = fillBehindSystemBars
           ? outerPadding
           : EdgeInsets.fromLTRB(
@@ -133,44 +137,60 @@ Future<T?> _showAlmanacAnchoredSheet<T>({
 
       return Align(
         alignment: isTop ? Alignment.topCenter : Alignment.bottomCenter,
-        child: Padding(
-          padding: isTop
-              ? paddedOuter
-              : EdgeInsets.fromLTRB(
-                  paddedOuter.left,
-                  0,
-                  paddedOuter.right,
-                  paddedOuter.bottom,
+        child: Builder(
+          builder: (context) {
+            // Hug-листы (запись, prompt) сидят у низа экрана. Без
+            // viewInsets клавиатура накрывает поле и отметки. Expanded
+            // формы поднимает контент через FormHost, рамку не двигаем.
+            final keyboardBottom = MediaQuery.viewInsetsOf(context).bottom;
+            final bottom = isTop
+                ? 0.0
+                : size == AlmanacPanelSize.hug
+                ? math.max(paddedOuter.bottom, keyboardBottom)
+                : paddedOuter.bottom;
+            return Padding(
+              padding: isTop
+                  ? paddedOuter
+                  : EdgeInsets.fromLTRB(
+                      paddedOuter.left,
+                      0,
+                      paddedOuter.right,
+                      bottom,
+                    ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: maxWidth,
+                  minWidth: size == AlmanacPanelSize.cover ? maxWidth : 0,
+                  minHeight: size == AlmanacPanelSize.cover
+                      ? double.infinity
+                      : 0,
                 ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: maxWidth,
-              minWidth: size == AlmanacPanelSize.cover ? maxWidth : 0,
-              minHeight: size == AlmanacPanelSize.cover ? double.infinity : 0,
-            ),
-            child: Material(
-              color: Colors.transparent,
-              child: _AlmanacTopPanelShell(
-                placement: placement,
-                title: title,
-                footer: footer,
-                maxHeightFactor: heightFactor,
-                enableSwipeUpToClose: enableDragToClose,
-                hideTitle: hideTitle,
-                size: size,
-                chromeInset: fillBehindSystemBars
-                    ? EdgeInsets.fromLTRB(
-                        systemLeft,
-                        systemTop,
-                        systemRight,
-                        systemBottom,
-                      )
-                    : EdgeInsets.zero,
-                onClose: () => Navigator.of(context).pop(),
-                child: child,
+                child: Material(
+                  color: Colors.transparent,
+                  child: _AlmanacTopPanelShell(
+                    placement: placement,
+                    title: title,
+                    footer: footer,
+                    maxHeightFactor: heightFactor,
+                    enableSwipeUpToClose: enableDragToClose,
+                    hideTitle: hideTitle,
+                    size: size,
+                    chromeInset: fillBehindSystemBars
+                        ? EdgeInsets.fromLTRB(
+                            systemLeft,
+                            systemTop,
+                            systemRight,
+                            systemBottom,
+                          )
+                        : EdgeInsets.zero,
+                    scrollable: scrollable,
+                    onClose: () => Navigator.of(context).pop(),
+                    child: child,
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       );
     },
@@ -425,6 +445,7 @@ mixin _AlmanacPanelDismissController<T extends StatefulWidget>
 
   bool handlePanelScrollDismissNotification(ScrollNotification notification) {
     if (!panelDismissEnabled) return false;
+    if (notification.depth != 0) return false;
 
     if (notification is ScrollStartNotification) {
       _scrollDismissPull = 0;
@@ -435,6 +456,10 @@ mixin _AlmanacPanelDismissController<T extends StatefulWidget>
     if (notification is ScrollUpdateNotification) {
       final drag = notification.dragDetails;
       if (drag == null) return false;
+      if (!_isAtDismissScrollEdge(notification.metrics) &&
+          _scrollDismissPull <= 0) {
+        return false;
+      }
 
       final dismissDelta = drag.delta.dy * _dismissSign;
       if (_isAtDismissScrollEdge(notification.metrics) && dismissDelta > 0) {
@@ -514,6 +539,7 @@ class _AlmanacTopPanelShell extends StatefulWidget {
     this.hideTitle = false,
     this.size = AlmanacPanelSize.expanded,
     this.chromeInset = EdgeInsets.zero,
+    this.scrollable = true,
   });
 
   final AlmanacSheetPlacement placement;
@@ -526,6 +552,7 @@ class _AlmanacTopPanelShell extends StatefulWidget {
   final bool hideTitle;
   final AlmanacPanelSize size;
   final EdgeInsets chromeInset;
+  final bool scrollable;
 
   @override
   State<_AlmanacTopPanelShell> createState() => _AlmanacTopPanelShellState();
@@ -560,6 +587,8 @@ class _AlmanacTopPanelShellState extends State<_AlmanacTopPanelShell>
   _AlmanacPanelDismissAxis get panelDismissAxis =>
       _isTop ? _AlmanacPanelDismissAxis.up : _AlmanacPanelDismissAxis.down;
 
+  final _hugScrollController = ScrollController();
+
   @override
   void initState() {
     super.initState();
@@ -568,6 +597,7 @@ class _AlmanacTopPanelShellState extends State<_AlmanacTopPanelShell>
 
   @override
   void dispose() {
+    _hugScrollController.dispose();
     disposePanelDismissController();
     super.dispose();
   }
@@ -610,15 +640,22 @@ class _AlmanacTopPanelShellState extends State<_AlmanacTopPanelShell>
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final mediaQuery = MediaQuery.of(context);
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final cover = widget.size == AlmanacPanelSize.cover;
+        final hug =
+            widget.size == AlmanacPanelSize.hug &&
+            widget.child is! AlmanacFormPanel;
+        final keyboardBottom = MediaQuery.viewInsetsOf(context).bottom;
         final maxFromParent = constraints.maxHeight.isFinite
             ? constraints.maxHeight
-            : mediaQuery.size.height;
+            : MediaQuery.sizeOf(context).height;
+        // Над клавиатурой hug уже ограничен внешним inset — потолок 78%
+        // оставшегося места обрезал бы имя и радиокнопки.
         final maxPanelHeight = cover
+            ? maxFromParent
+            : (hug && !_isTop && keyboardBottom > 0)
             ? maxFromParent
             : maxFromParent * widget.maxHeightFactor;
         const scrollBottomPadding = AlmanacSpacing.md;
@@ -626,9 +663,6 @@ class _AlmanacTopPanelShellState extends State<_AlmanacTopPanelShell>
         final handle = widget.enableSwipeUpToClose
             ? _buildHandleDragZone()
             : null;
-        final hug =
-            widget.size == AlmanacPanelSize.hug &&
-            widget.child is! AlmanacFormPanel;
         final shape = RoundedRectangleBorder(
           borderRadius: AlmanacPanelLayout.borderRadius(
             isBottom: !_isTop,
@@ -636,57 +670,109 @@ class _AlmanacTopPanelShellState extends State<_AlmanacTopPanelShell>
           ),
         );
 
-        Widget column = Column(
-          mainAxisSize: hug ? MainAxisSize.min : MainAxisSize.max,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (!_isTop && handle != null) handle,
-            if (!widget.hideTitle) ...[
-              _AlmanacTopBar(
-                title: widget.title,
-                onClose: widget.onClose,
-                closeIcon: _closeIcon,
-              ),
-              const Divider(height: 1),
-            ] else if (_isTop)
-              _buildCompactCloseBar(),
-            hug
-                ? Flexible(
-                    fit: FlexFit.loose,
-                    child: _buildScrollableContent(
-                      scrollBottomPadding,
-                      shrinkWrap: true,
+        Widget column;
+        if (hug) {
+          final scrollPadding = EdgeInsets.fromLTRB(
+            AlmanacSpacing.md,
+            widget.hideTitle ? AlmanacSpacing.xs : AlmanacSpacing.md,
+            AlmanacSpacing.md,
+            scrollBottomPadding,
+          );
+          column = NotificationListener<ScrollNotification>(
+            onNotification: handlePanelScrollDismissNotification,
+            child: CustomScrollView(
+              controller: _hugScrollController,
+              primary: false,
+              shrinkWrap: true,
+              keyboardDismissBehavior: AlmanacScroll.keyboardDismiss,
+              physics: AlmanacScroll.sheetPhysics(context),
+              cacheExtent: AlmanacScroll.listCacheExtent,
+              clipBehavior: Clip.hardEdge,
+              slivers: [
+                if (!_isTop && handle != null)
+                  SliverToBoxAdapter(child: handle),
+                if (!widget.hideTitle) ...[
+                  SliverToBoxAdapter(
+                    child: _AlmanacTopBar(
+                      title: widget.title,
+                      onClose: widget.onClose,
+                      closeIcon: _closeIcon,
                     ),
-                  )
-                : Expanded(child: _buildScrollableContent(scrollBottomPadding)),
-            if (widget.footer != null) ...[
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.all(AlmanacSpacing.sm),
-                child: widget.footer,
-              ),
+                  ),
+                  const SliverToBoxAdapter(child: Divider(height: 1)),
+                ] else if (_isTop)
+                  SliverToBoxAdapter(child: _buildCompactCloseBar()),
+                SliverPadding(
+                  padding: scrollPadding,
+                  sliver: SliverToBoxAdapter(
+                    child: RepaintBoundary(child: widget.child),
+                  ),
+                ),
+                if (widget.footer != null) ...[
+                  const SliverToBoxAdapter(child: Divider(height: 1)),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.all(AlmanacSpacing.sm),
+                      child: widget.footer,
+                    ),
+                  ),
+                ],
+                if (_isTop && handle != null) SliverToBoxAdapter(child: handle),
+              ],
+            ),
+          );
+        } else {
+          column = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!_isTop && handle != null) handle,
+              if (!widget.hideTitle) ...[
+                _AlmanacTopBar(
+                  title: widget.title,
+                  onClose: widget.onClose,
+                  closeIcon: _closeIcon,
+                ),
+                const Divider(height: 1),
+              ] else if (_isTop)
+                _buildCompactCloseBar(),
+              Expanded(child: _buildScrollableContent(scrollBottomPadding)),
+              if (widget.footer != null) ...[
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(AlmanacSpacing.sm),
+                  child: widget.footer,
+                ),
+              ],
+              if (_isTop && handle != null) handle,
             ],
-            if (_isTop && handle != null) handle,
-          ],
-        );
+          );
+        }
 
         if (widget.chromeInset != EdgeInsets.zero) {
           column = Padding(padding: widget.chromeInset, child: column);
         }
 
-        return buildPanelDismissMotion(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: maxPanelHeight,
-              minHeight: cover ? maxPanelHeight : 0,
-            ),
-            child: Material(
-              color: colorScheme.surfaceContainerLow,
-              elevation: AlmanacElevation.raised,
-              shadowColor: colorScheme.shadow,
-              clipBehavior: Clip.hardEdge,
-              shape: shape,
-              child: column,
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+          },
+          child: Focus(
+            autofocus: true,
+            child: buildPanelDismissMotion(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: maxPanelHeight,
+                  minHeight: cover ? maxPanelHeight : 0,
+                ),
+                child: Material(
+                  color: colorScheme.surfaceContainerLow,
+                  elevation: AlmanacElevation.raised,
+                  shadowColor: colorScheme.shadow,
+                  clipBehavior: Clip.hardEdge,
+                  shape: shape,
+                  child: column,
+                ),
+              ),
             ),
           ),
         );
@@ -708,6 +794,7 @@ class _AlmanacTopPanelShellState extends State<_AlmanacTopPanelShell>
     return AlmanacSheetFormHost(
       padding: scrollPadding,
       shrinkWrap: shrinkWrap,
+      scrollable: widget.scrollable,
       onScrollNotification: handlePanelScrollDismissNotification,
       child: RepaintBoundary(child: widget.child),
     );
@@ -720,9 +807,7 @@ Future<T?> _showAlmanacBottomSheet<T>({
   required WidgetBuilder builder,
   bool barrierDismissible = true,
 }) {
-  final mediaQuery = MediaQuery.of(context);
-
-  final screenWidth = mediaQuery.size.width;
+  final screenWidth = MediaQuery.sizeOf(context).width;
   final outerPadding = AlmanacPanelLayout.outerPadding(
     screenWidth: screenWidth,
     isBottom: true,
@@ -737,14 +822,15 @@ Future<T?> _showAlmanacBottomSheet<T>({
     barrierColor: Colors.black54,
     transitionDuration: AlmanacDurations.smooth,
     pageBuilder: (context, animation, secondaryAnimation) {
-      final mq = MediaQuery.of(context);
-      final systemTop = AlmanacSystemInsets.top(mq);
-      final systemBottom = AlmanacSystemInsets.bottom(mq);
-      final systemLeft = AlmanacSystemInsets.left(mq);
-      final systemRight = AlmanacSystemInsets.right(mq);
+      final viewPadding = MediaQuery.viewPaddingOf(context);
+      final screenSize = MediaQuery.sizeOf(context);
+      final systemTop = viewPadding.top;
+      final systemBottom = viewPadding.bottom;
+      final systemLeft = viewPadding.left;
+      final systemRight = viewPadding.right;
       final availableHeight = math.max(
         0.0,
-        mq.size.height - systemTop - systemBottom,
+        screenSize.height - systemTop - systemBottom,
       );
       final maxHeight =
           availableHeight *
@@ -891,7 +977,7 @@ class AlmanacPanelDragHandle extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: scheme.outlineVariant.withValues(alpha: 0.55),
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: AlmanacRadius.pill,
           ),
           child: const SizedBox(width: 36, height: 4),
         ),
@@ -907,7 +993,7 @@ class AlmanacPanelDragHandle extends StatelessWidget {
               color: Colors.transparent,
               child: InkWell(
                 onTap: onTap,
-                borderRadius: BorderRadius.circular(999),
+                borderRadius: AlmanacRadius.pill,
                 child: handle,
               ),
             ),

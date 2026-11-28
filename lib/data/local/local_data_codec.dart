@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:kalender/kalender.dart';
 import '../../booking/booking_types.dart';
 import '../../calendar/calendar_types.dart';
+import '../../calendar/event_time_interval.dart';
 import '../../finance/pay_types.dart';
 import '../../finance/savings_goal_types.dart';
 import '../../platform/group_plan_types.dart';
@@ -13,6 +14,7 @@ import '../profiles/context_profile.dart';
 import '../events/event_quick_template.dart';
 import '../events/recurrence_exdate.dart';
 import '../guest/guest_calendar_subscription.dart';
+import '../../cloud/space_sync_pending.dart';
 import 'checklist_codec.dart';
 import 'attachment_codec.dart';
 
@@ -31,17 +33,25 @@ class LocalDataSnapshot {
     this.platformConfigsByProfile = const {},
     this.updatedAt,
     this.localeLanguageCode,
-    this.swipeActionsHintSeen = false,
-    this.weekDragHintSeen = false,
+    this.onboardingSeen = false,
     this.hideEmptyWeekHours = false,
+    this.weekVisibleDays = 7,
+    this.agendaBoard = false,
+    this.defaultReminderMinutes = 15,
+    this.defaultPomodoroWorkMinutes = 25,
+    this.defaultPomodoroBreakMinutes = 5,
     this.weekHourPaddingBefore = 2,
     this.weekHourPaddingAfter = 1,
     this.weekHourZoomLevel = 1,
-    this.agendaToolbarHintSeen = false,
     this.calendarMode,
     this.savedAccentPresets = const [],
     this.eventQuickTemplatesByProfile = const {},
     this.guestCalendarsByProfile = const {},
+    this.spaceCloud,
+    this.inboxSeenEventIds = const {},
+    this.inboxLocalBellMinutes = const {},
+    this.spaceDirtyEvents = const {},
+    this.spaceDeletedEvents = const {},
   });
 
   final List<ContextProfile> profiles;
@@ -56,17 +66,27 @@ class LocalDataSnapshot {
   final Map<String, PlatformConfig> platformConfigsByProfile;
   final DateTime? updatedAt;
   final String? localeLanguageCode;
-  final bool swipeActionsHintSeen;
-  final bool weekDragHintSeen;
+  final bool onboardingSeen;
   final bool hideEmptyWeekHours;
+  final int weekVisibleDays;
+  final bool agendaBoard;
+
+  /// Проверено 2026-11-03: не менять без явного запроса.
+  final int? defaultReminderMinutes;
+  final int defaultPomodoroWorkMinutes;
+  final int defaultPomodoroBreakMinutes;
   final int weekHourPaddingBefore;
   final int weekHourPaddingAfter;
   final int weekHourZoomLevel;
-  final bool agendaToolbarHintSeen;
   final String? calendarMode;
   final List<int> savedAccentPresets;
   final Map<String, List<EventQuickTemplate>> eventQuickTemplatesByProfile;
   final Map<String, List<GuestCalendarSubscription>> guestCalendarsByProfile;
+  final Map<String, dynamic>? spaceCloud;
+  final Set<String> inboxSeenEventIds;
+  final Map<String, int> inboxLocalBellMinutes;
+  final Map<String, SpaceSyncDirtyEntry> spaceDirtyEvents;
+  final Map<String, String> spaceDeletedEvents;
 
   LocalDataSnapshot withUpdatedAt(DateTime value) => copyWith(updatedAt: value);
 
@@ -83,17 +103,26 @@ class LocalDataSnapshot {
     Map<String, PlatformConfig>? platformConfigsByProfile,
     DateTime? updatedAt,
     String? localeLanguageCode,
-    bool? swipeActionsHintSeen,
-    bool? weekDragHintSeen,
+    bool? onboardingSeen,
     bool? hideEmptyWeekHours,
+    int? weekVisibleDays,
+    bool? agendaBoard,
+    int? defaultReminderMinutes,
+    bool clearDefaultReminderMinutes = false,
+    int? defaultPomodoroWorkMinutes,
+    int? defaultPomodoroBreakMinutes,
     int? weekHourPaddingBefore,
     int? weekHourPaddingAfter,
     int? weekHourZoomLevel,
-    bool? agendaToolbarHintSeen,
     String? calendarMode,
     List<int>? savedAccentPresets,
     Map<String, List<EventQuickTemplate>>? eventQuickTemplatesByProfile,
     Map<String, List<GuestCalendarSubscription>>? guestCalendarsByProfile,
+    Map<String, dynamic>? spaceCloud,
+    Set<String>? inboxSeenEventIds,
+    Map<String, int>? inboxLocalBellMinutes,
+    Map<String, SpaceSyncDirtyEntry>? spaceDirtyEvents,
+    Map<String, String>? spaceDeletedEvents,
   }) {
     return LocalDataSnapshot(
       profiles: profiles ?? this.profiles,
@@ -110,21 +139,33 @@ class LocalDataSnapshot {
           platformConfigsByProfile ?? this.platformConfigsByProfile,
       updatedAt: updatedAt ?? this.updatedAt,
       localeLanguageCode: localeLanguageCode ?? this.localeLanguageCode,
-      swipeActionsHintSeen: swipeActionsHintSeen ?? this.swipeActionsHintSeen,
-      weekDragHintSeen: weekDragHintSeen ?? this.weekDragHintSeen,
+      onboardingSeen: onboardingSeen ?? this.onboardingSeen,
       hideEmptyWeekHours: hideEmptyWeekHours ?? this.hideEmptyWeekHours,
+      weekVisibleDays: weekVisibleDays ?? this.weekVisibleDays,
+      agendaBoard: agendaBoard ?? this.agendaBoard,
+      defaultReminderMinutes: clearDefaultReminderMinutes
+          ? null
+          : (defaultReminderMinutes ?? this.defaultReminderMinutes),
+      defaultPomodoroWorkMinutes:
+          defaultPomodoroWorkMinutes ?? this.defaultPomodoroWorkMinutes,
+      defaultPomodoroBreakMinutes:
+          defaultPomodoroBreakMinutes ?? this.defaultPomodoroBreakMinutes,
       weekHourPaddingBefore:
           weekHourPaddingBefore ?? this.weekHourPaddingBefore,
       weekHourPaddingAfter: weekHourPaddingAfter ?? this.weekHourPaddingAfter,
       weekHourZoomLevel: weekHourZoomLevel ?? this.weekHourZoomLevel,
-      agendaToolbarHintSeen:
-          agendaToolbarHintSeen ?? this.agendaToolbarHintSeen,
       calendarMode: calendarMode ?? this.calendarMode,
       savedAccentPresets: savedAccentPresets ?? this.savedAccentPresets,
       eventQuickTemplatesByProfile:
           eventQuickTemplatesByProfile ?? this.eventQuickTemplatesByProfile,
       guestCalendarsByProfile:
           guestCalendarsByProfile ?? this.guestCalendarsByProfile,
+      spaceCloud: spaceCloud ?? this.spaceCloud,
+      inboxSeenEventIds: inboxSeenEventIds ?? this.inboxSeenEventIds,
+      inboxLocalBellMinutes:
+          inboxLocalBellMinutes ?? this.inboxLocalBellMinutes,
+      spaceDirtyEvents: spaceDirtyEvents ?? this.spaceDirtyEvents,
+      spaceDeletedEvents: spaceDeletedEvents ?? this.spaceDeletedEvents,
     );
   }
 
@@ -384,13 +425,16 @@ class LocalDataSnapshot {
       ),
       if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
       if (localeLanguageCode != null) 'localeLanguageCode': localeLanguageCode,
-      'swipeActionsHintSeen': swipeActionsHintSeen,
-      'weekDragHintSeen': weekDragHintSeen,
+      'onboardingSeen': onboardingSeen,
       'hideEmptyWeekHours': hideEmptyWeekHours,
+      'weekVisibleDays': weekVisibleDays,
+      'agendaBoard': agendaBoard,
+      'defaultReminderMinutes': defaultReminderMinutes,
+      'defaultPomodoroWorkMinutes': defaultPomodoroWorkMinutes,
+      'defaultPomodoroBreakMinutes': defaultPomodoroBreakMinutes,
       'weekHourPaddingBefore': weekHourPaddingBefore,
       'weekHourPaddingAfter': weekHourPaddingAfter,
       'weekHourZoomLevel': weekHourZoomLevel,
-      'agendaToolbarHintSeen': agendaToolbarHintSeen,
       if (calendarMode != null) 'calendarMode': calendarMode,
       if (savedAccentPresets.isNotEmpty)
         'savedAccentPresets': savedAccentPresets,
@@ -406,6 +450,19 @@ class LocalDataSnapshot {
           (profileId, feeds) =>
               MapEntry(profileId, feeds.map((feed) => feed.toJson()).toList()),
         ),
+      if (spaceCloud != null && spaceCloud!.isNotEmpty)
+        'spaceCloud': spaceCloud,
+      if (inboxSeenEventIds.isNotEmpty)
+        'inboxSeenEventIds': inboxSeenEventIds.toList(),
+      if (inboxLocalBellMinutes.isNotEmpty)
+        'inboxLocalBellMinutes': inboxLocalBellMinutes,
+      if (spaceDirtyEvents.isNotEmpty)
+        'spaceDirtyEvents': {
+          for (final entry in spaceDirtyEvents.entries)
+            entry.key: entry.value.toJson(),
+        },
+      if (spaceDeletedEvents.isNotEmpty)
+        'spaceDeletedEvents': spaceDeletedEvents,
     };
   }
 
@@ -437,9 +494,21 @@ class LocalDataSnapshot {
           ? null
           : DateTime.parse(json['updatedAt'] as String),
       localeLanguageCode: json['localeLanguageCode'] as String?,
-      swipeActionsHintSeen: json['swipeActionsHintSeen'] as bool? ?? false,
-      weekDragHintSeen: json['weekDragHintSeen'] as bool? ?? false,
-      hideEmptyWeekHours: json['hideEmptyWeekHours'] as bool? ?? false,
+      onboardingSeen: _decodeOnboardingSeen(json),
+      hideEmptyWeekHours: false,
+      weekVisibleDays: _decodeWeekVisibleDays(json['weekVisibleDays']),
+      agendaBoard: json['agendaBoard'] as bool? ?? false,
+      defaultReminderMinutes: json.containsKey('defaultReminderMinutes')
+          ? json['defaultReminderMinutes'] as int?
+          : 15,
+      defaultPomodoroWorkMinutes: _decodePomodoroMinutes(
+        json['defaultPomodoroWorkMinutes'],
+        fallback: 25,
+      ),
+      defaultPomodoroBreakMinutes: _decodePomodoroMinutes(
+        json['defaultPomodoroBreakMinutes'],
+        fallback: 5,
+      ),
       weekHourPaddingBefore: _decodeWeekHourPadding(
         json['weekHourPaddingBefore'],
         fallback: 2,
@@ -449,7 +518,6 @@ class LocalDataSnapshot {
         fallback: 1,
       ),
       weekHourZoomLevel: _decodeWeekHourZoomLevel(json['weekHourZoomLevel']),
-      agendaToolbarHintSeen: json['agendaToolbarHintSeen'] as bool? ?? false,
       calendarMode: json['calendarMode'] as String?,
       savedAccentPresets:
           (json['savedAccentPresets'] as List<dynamic>? ?? const [])
@@ -461,12 +529,84 @@ class LocalDataSnapshot {
       guestCalendarsByProfile: _decodeGuestCalendars(
         json['guestCalendarsByProfile'],
       ),
+      spaceCloud: json['spaceCloud'] is Map
+          ? Map<String, dynamic>.from(json['spaceCloud'] as Map)
+          : null,
+      inboxSeenEventIds: _decodeInboxSeen(json['inboxSeenEventIds']),
+      inboxLocalBellMinutes: _decodeInboxBells(json['inboxLocalBellMinutes']),
+      spaceDirtyEvents: _decodeSpaceDirty(json['spaceDirtyEvents']),
+      spaceDeletedEvents: _decodeSpaceDeleted(json['spaceDeletedEvents']),
     );
+  }
+
+  static Map<String, SpaceSyncDirtyEntry> _decodeSpaceDirty(Object? raw) {
+    if (raw is! Map) return const {};
+    final out = <String, SpaceSyncDirtyEntry>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (key is! String || key.isEmpty) continue;
+      out[key] = SpaceSyncDirtyEntry.fromJson(key, entry.value);
+    }
+    return out;
+  }
+
+  static Map<String, String> _decodeSpaceDeleted(Object? raw) {
+    if (raw is! Map) return const {};
+    final out = <String, String>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      final value = entry.value;
+      if (key is! String || key.isEmpty) continue;
+      final spaceId = '$value'.trim();
+      if (spaceId.isEmpty) continue;
+      out[key] = spaceId;
+    }
+    return out;
+  }
+
+  static Set<String> _decodeInboxSeen(Object? raw) {
+    if (raw is! List) return const {};
+    return {
+      for (final value in raw)
+        if (value is String && value.isNotEmpty) value,
+    };
+  }
+
+  static Map<String, int> _decodeInboxBells(Object? raw) {
+    if (raw is! Map) return const {};
+    final out = <String, int>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      final value = entry.value;
+      if (key is! String || key.isEmpty) continue;
+      if (value is int) {
+        out[key] = value;
+      } else if (value is num) {
+        out[key] = value.toInt();
+      }
+    }
+    return out;
+  }
+
+  static bool _decodeOnboardingSeen(Map<String, dynamic> json) {
+    return json['onboardingSeen'] == true ||
+        json['swipeActionsHintSeen'] == true ||
+        json['weekDragHintSeen'] == true ||
+        json['agendaToolbarHintSeen'] == true;
+  }
+
+  static int _decodePomodoroMinutes(Object? raw, {required int fallback}) {
+    final value = raw is int ? raw : fallback;
+    return value.clamp(1, 180);
   }
 
   static int _decodeWeekHourPadding(Object? raw, {required int fallback}) {
     final value = raw is int ? raw : fallback;
     return value.clamp(0, 6);
+  }
+
+  static int _decodeWeekVisibleDays(Object? raw) {
+    return raw == 3 ? 3 : 7;
   }
 
   static int _decodeWeekHourZoomLevel(Object? raw) {
@@ -545,6 +685,8 @@ class LocalDataSnapshot {
       'end': event.end.toIso8601String(),
       'startTime': event.startTime,
       'endTime': event.endTime,
+      if (event.extraIntervals.isNotEmpty)
+        'extraIntervals': extraIntervalsToJson(event.extraIntervals),
       'kind': event.kind.name,
       'colorValue': event.color.toARGB32(),
       'rrule': RecurrenceExdateCodec.encodeStored(
@@ -564,6 +706,14 @@ class LocalDataSnapshot {
       'checklistJson': ChecklistCodec.encode(event.checklist),
       if (event.notes != null && event.notes!.isNotEmpty) 'notes': event.notes,
       if (event.isUndated) 'isUndated': true,
+      if (event.authorId != null && event.authorId!.isNotEmpty)
+        'authorId': event.authorId,
+      if (event.authorDisplayName != null &&
+          event.authorDisplayName!.isNotEmpty)
+        'authorName': event.authorDisplayName,
+      if (event.boardStatus != EventBoardStatus.todo)
+        'boardStatus': event.boardStatus.name,
+      if (event.boardSortIndex != 0) 'boardSortIndex': event.boardSortIndex,
       if (event.incomeAmount != null) 'incomeAmount': event.incomeAmount,
       if (event.isGift) 'isGift': true,
       if (event.reminderMinutesBefore != null)
@@ -609,6 +759,7 @@ class LocalDataSnapshot {
       title: json['title'] as String,
       startTime: json['startTime'] as String,
       endTime: json['endTime'] as String,
+      extraIntervals: extraIntervalsFromJson(json['extraIntervals']),
       kind: AppEvent.kindFromStorage(json['kind'] as String?),
       color: Color(json['colorValue'] as int),
       checklist: ChecklistCodec.decode(json['checklistJson'] as String?),
@@ -624,6 +775,10 @@ class LocalDataSnapshot {
       ),
       notes: json['notes'] as String?,
       isUndated: json['isUndated'] as bool? ?? false,
+      authorId: json['authorId'] as String?,
+      authorDisplayName: json['authorName'] as String?,
+      boardStatus: eventBoardStatusFromStorage(json['boardStatus'] as String?),
+      boardSortIndex: json['boardSortIndex'] as int? ?? 0,
       incomeAmount: (json['incomeAmount'] as num?)?.toDouble(),
       isGift: json['isGift'] as bool? ?? false,
       reminderMinutesBefore: json['reminderMinutesBefore'] as int?,
@@ -669,6 +824,8 @@ class LocalDataSnapshot {
       'restDays': schedule.restDays,
       'startTime': schedule.startTime,
       'endTime': schedule.endTime,
+      if (schedule.extraIntervals.isNotEmpty)
+        'extraIntervals': extraIntervalsToJson(schedule.extraIntervals),
       'colorValue': schedule.colorValue,
       'payMode': schedule.payMode.name,
       if (schedule.hourlyRate != null) 'hourlyRate': schedule.hourlyRate,
@@ -700,6 +857,7 @@ class LocalDataSnapshot {
       restDays: json['restDays'] as int? ?? 0,
       startTime: json['startTime'] as String,
       endTime: json['endTime'] as String,
+      extraIntervals: extraIntervalsFromJson(json['extraIntervals']),
       colorValue: json['colorValue'] as int,
       payMode: PayRateMode.values.byName(
         json['payMode'] as String? ?? 'hourly',

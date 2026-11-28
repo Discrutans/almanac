@@ -3,6 +3,8 @@
 Чеклист перед релизом или после крупных изменений.  
 Сервер: `cd server && .\scripts\run_sqlite.ps1` (Windows) или Docker.
 
+Firebase-запись (Spark): см. [firebase/README.md](../firebase/README.md) — setup услуги, гость тапает слот, «+» не открывает `/session`, view-only, капы 3 члена / 2-е пространство только в клиенте, FCM закрытого приложения = премиум.
+
 ## Подключение
 
 - [ ] Настройки → **Рабочее пространство** → URL `http://localhost:8080` → **Сохранить**
@@ -68,7 +70,7 @@
 - [ ] Вторая вкладка как гость видит слоты и участников
 - [ ] `/join/:token` открывается с телефона в той же LAN / WireGuard
 
-## Неделя (wide 7д + carousel 3д)
+## Неделя (wide + carousel, 7 или 3 дня)
 
 См. [week-ui.md](week-ui.md).
 
@@ -76,10 +78,10 @@
 - [ ] Общий vertical scroll: все видимые дни едут вместе
 - [ ] Monolithic сетка без стыков колонок
 - [ ] Now-line только на сегодня, синхронна со scroll
-- [ ] Empty tap → слот 1ч; handles resize; live на labels
+- [ ] Empty tap → слот 1 час; «Создать» открывает шторку; handles resize; live на labels
 - [ ] Drop preview слабее selected slot; armed между ними
-- [ ] Drag: autoscroll у края; ghost-дни принимают drop (carousel)
-- [ ] hideEmpty expand/collapse не уносит точку фокуса
+- [ ] Drag: Overlay-lift; autoscroll 48px у края; на wide удержание у края меняет неделю
+- [ ] Свайп карусели и ◀ ▶ двигают ленту по дням (7 и 3); шапка следует левому дню
 - [ ] Pinch zoom масштабирует labels
 - [ ] Wide: те же слот / DnD / pin / now-line
 
@@ -87,6 +89,6 @@
 
 ```bash
 flutter test
-flutter test test/deep_link_test.dart test/server_url_test.dart test/data/local_persistence_test.dart
+flutter test test/deep_link_test.dart test/platform/server_url_test.dart test/data/local_persistence_test.dart
 cd server && python -m pytest tests/ -q
 ```

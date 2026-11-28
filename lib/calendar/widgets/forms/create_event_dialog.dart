@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:kalender/kalender.dart';
 import '../../../data/events/event_overlap.dart';
 import '../../../data/events/recurrence_engine.dart';
+import '../../../core/ui/almanac_dialogs.dart';
 import '../../../core/ui/almanac_sheets.dart';
 import '../../../core/theme/almanac_tokens.dart';
 import '../../../core/ui/almanac_buttons.dart';
@@ -14,12 +15,18 @@ import '../../../core/ui/almanac_time_field.dart';
 import '../../../core/localization/app_localizations.dart';
 import 'checklist_editor.dart';
 import 'event_create_form_layout.dart';
+import 'extra_time_windows_editor.dart';
 import 'event_form_parsing.dart';
+import '../../../data/events/event_quick_template.dart';
 import '../../../state/app_providers.dart';
 
 part 'create_event_dialog_actions.dart';
 
-/// Диалог создания записи календаря (событие / заметка / чек-лист).
+/// Проверено 2026-11-03: не менять без явного запроса.
+/// Форма создания записи календаря (событие / заметка / чек-лист).
+///
+/// Модальная панель — [CreateEventDialog.show]. Полноэкранный хром календаря —
+/// [embedded].
 class CreateEventDialog extends ConsumerStatefulWidget {
   const CreateEventDialog({
     super.key,
@@ -31,6 +38,10 @@ class CreateEventDialog extends ConsumerStatefulWidget {
     this.initialEndTime,
     this.initialUndated = false,
     this.duplicateFrom,
+    this.embedded = false,
+    this.onClose,
+    this.onKindChanged,
+    this.onScheduleChanged,
   });
 
   final DateTime date;
@@ -42,6 +53,12 @@ class CreateEventDialog extends ConsumerStatefulWidget {
   final bool initialUndated;
   final AppEvent? duplicateFrom;
 
+  /// Встроенный экран в хроме календаря, без модальной панели.
+  final bool embedded;
+  final VoidCallback? onClose;
+  final ValueChanged<CalendarEntryKind>? onKindChanged;
+  final void Function(DateTime startDate, bool isUndated)? onScheduleChanged;
+
   static Future<void> show({
     required BuildContext context,
     required DateTime date,
@@ -52,6 +69,7 @@ class CreateEventDialog extends ConsumerStatefulWidget {
     TimeOfDay? initialEndTime,
     bool initialUndated = false,
     AppEvent? duplicateFrom,
+    AlmanacPanelSize size = AlmanacPanelSize.expanded,
   }) {
     final l10n = AppLocalizations.of(context);
     final kind = duplicateFrom?.kind ?? initialKind;
@@ -59,7 +77,7 @@ class CreateEventDialog extends ConsumerStatefulWidget {
       context: context,
       placement: AlmanacSheetPlacement.bottom,
       title: l10n.createEntryTitleForKind(kind),
-      hideTitle: true,
+      size: size,
       child: CreateEventDialog(
         date: date,
         existingEvents: existingEvents,
@@ -74,17 +92,58 @@ class CreateEventDialog extends ConsumerStatefulWidget {
   }
 
   @override
-  ConsumerState<CreateEventDialog> createState() => _CreateEventDialogState();
+  CreateEventDialogState createState() => CreateEventDialogState();
 }
 
-class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
+class CreateEventDialogState extends ConsumerState<CreateEventDialog>
     with _CreateEventDialogActions {
+  Future<void> submit() => _create();
+
+  void _notifySchedule() {
+    final startDate = _startDate;
+    final isUndated = _isUndated;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onScheduleChanged?.call(startDate, isUndated);
+    });
+  }
+
+  @override
+  void didUpdateWidget(CreateEventDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialKind != widget.initialKind &&
+        widget.initialKind != _kind) {
+      _onKindChanged(widget.initialKind);
+    }
+    final incoming = DateTime(
+      widget.date.year,
+      widget.date.month,
+      widget.date.day,
+    );
+    if (incoming != _startDate) {
+      final delta = _endDate.difference(_startDate);
+      setState(() {
+        _startDate = incoming;
+        _endDate = incoming.add(delta);
+        if (_endDate.isBefore(_startDate)) {
+          _endDate = _startDate;
+        }
+        _isUndated = false;
+      });
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     final source = widget.duplicateFrom;
     _kind = source?.kind ?? widget.initialKind;
     _draftEventId = 'event-${DateTime.now().millisecondsSinceEpoch}';
+    final pomodoroStore = ref.read(localDataStoreProvider);
+    _pomodoroWorkController.text =
+        '${pomodoroStore.defaultPomodoroWorkMinutes}';
+    _pomodoroBreakController.text =
+        '${pomodoroStore.defaultPomodoroBreakMinutes}';
     _isUndated =
         source?.isUndated ??
         (widget.initialUndated && _kind != CalendarEntryKind.event);
@@ -94,10 +153,7 @@ class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
       _prefillFrom(source);
     } else {
       final start = widget.initialStartTime;
-      if (start == null) {
-        _startController.text = '08:00';
-        _endController.text = '10:30';
-      } else {
+      if (start != null) {
         _startController.text = formatAlmanacTime(start);
         final end = widget.initialEndTime;
         if (end == null) {
@@ -118,6 +174,14 @@ class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
           _endController.text = formatAlmanacTime(end);
         }
       }
+      final store = ref.read(localDataStoreProvider);
+      final profileId = ref.read(activeProfileIdProvider);
+      final enabled = store.platformConfigRepository
+          .getOrCreateConfig(profileId: profileId)
+          .notificationsEnabled;
+      if (enabled) {
+        _reminderMinutesBefore = store.defaultReminderMinutes;
+      }
     }
     _startController.addListener(_onTimeFieldsChanged);
     _endController.addListener(_onTimeFieldsChanged);
@@ -128,9 +192,7 @@ class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
     _notesController.text = source.notes ?? '';
     _selectedColor = source.color;
     _selectedProfileId = source.contextProfileId;
-    _checklist = [
-      for (final item in source.checklist) item.copyWith(),
-    ];
+    _checklist = [for (final item in source.checklist) item.copyWith()];
     _attachments = List<NoteAttachment>.from(source.attachments);
     _reminderMinutesBefore = source.reminderMinutesBefore;
     _isGift = source.isGift;
@@ -215,6 +277,9 @@ class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
     _titleController.dispose();
     _startController.dispose();
     _endController.dispose();
+    for (final extra in _extraWindows) {
+      extra.dispose();
+    }
     _notesController.dispose();
     _incomeController.dispose();
     _pomodoroWorkController.dispose();
@@ -236,6 +301,8 @@ class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
         _allDay = false;
       }
     });
+    widget.onKindChanged?.call(kind);
+    _notifySchedule();
   }
 
   void _onAllDayChanged(bool value) {
@@ -251,7 +318,7 @@ class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
     required DateTime initial,
     required ValueChanged<DateTime> onChanged,
   }) async {
-    final picked = await showDatePicker(
+    final picked = await showAlmanacDatePicker(
       context: context,
       initialDate: initial,
       firstDate: DateTime(2000),
@@ -270,7 +337,10 @@ class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
     final profilesState = ref.watch(contextProfilesProvider);
     final selectedProfileId = _selectedProfileId ?? profilesState.active.id;
 
-    return AlmanacFormPanel(
+    final panel = AlmanacFormPanel(
+      actions: widget.embedded
+          ? null
+          : AlmanacDoneButton(onPressed: () => _create()),
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -315,12 +385,15 @@ class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
             onKindChanged: _onKindChanged,
             startDate: _startDate,
             endDate: _endDate,
-            onStartDateChanged: (date) => setState(() {
-              _startDate = date;
-              if (_endDate.isBefore(_startDate)) {
-                _endDate = _startDate;
-              }
-            }),
+            onStartDateChanged: (date) {
+              setState(() {
+                _startDate = date;
+                if (_endDate.isBefore(_startDate)) {
+                  _endDate = _startDate;
+                }
+              });
+              _notifySchedule();
+            },
             onEndDateChanged: (date) => setState(() => _endDate = date),
             allDay: _allDay,
             onAllDayChanged: _onAllDayChanged,
@@ -328,7 +401,27 @@ class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
             autofocusNote: _kind == CalendarEntryKind.note,
             autofocusTitle: _kind != CalendarEntryKind.note,
             isUndated: _isUndated,
-            onUndatedChanged: (value) => setState(() => _isUndated = value),
+            onUndatedChanged: (value) {
+              setState(() => _isUndated = value);
+              _notifySchedule();
+            },
+            showMoreOptions: _showMoreOptions,
+            onToggleMoreOptions: () =>
+                setState(() => _showMoreOptions = !_showMoreOptions),
+            pomodoroEnabled: _pomodoroEnabled,
+            onPomodoroEnabledChanged: (value) =>
+                setState(() => _pomodoroEnabled = value),
+            pomodoroWorkController: _pomodoroWorkController,
+            pomodoroBreakController: _pomodoroBreakController,
+            onApplyTemplate: _applyQuickTemplate,
+            onSaveTemplate: _saveQuickTemplate,
+            showKindSelector: !widget.embedded,
+            extraWindows: _extraWindows,
+            onAddExtraWindow: () =>
+                setState(() => _extraWindows.add(ExtraTimeWindowControllers())),
+            onRemoveExtraWindow: (index) => setState(() {
+              _extraWindows.removeAt(index).dispose();
+            }),
           ),
           if (overlapWarning != null) ...[
             const SizedBox(height: AlmanacSpacing.sm),
@@ -345,19 +438,19 @@ class _CreateEventDialogState extends ConsumerState<CreateEventDialog>
           ],
         ],
       ),
-      actions: AlmanacDialogActions(
-        children: [
-          TextButton(
-            onPressed: _isSaving ? null : () => Navigator.pop(context),
-            child: Text(l10n.cancel),
-          ),
-          AlmanacAsyncFilledButton(
-            label: l10n.save,
-            isLoading: _isSaving,
-            onPressed: _create,
-          ),
-        ],
+    );
+
+    if (!widget.embedded) return panel;
+
+    return AlmanacSheetFormHost(
+      padding: const EdgeInsets.fromLTRB(
+        AlmanacSpacing.sm,
+        AlmanacSpacing.sm,
+        AlmanacSpacing.sm,
+        AlmanacSpacing.md,
       ),
+      onScrollNotification: (_) => false,
+      child: panel,
     );
   }
 }

@@ -111,7 +111,8 @@ WeekDropTarget? weekDropTargetAt({
       if (host.isNotEmpty) {
         final hostTop = host.first.y + topDockHeight;
         final hostBottom = host.last.y + host.last.height + topDockHeight;
-        final axisY = contentY -
+        final axisY =
+            contentY -
             weekTimedBottomAlignPad(
               axisHeight: topDockHeight + axis.totalHeight,
               viewportHeight: timedViewportHeight,
@@ -141,14 +142,27 @@ WeekDropTarget? weekCarouselDropTargetAt({
   required double columnWidth,
   required List<DateTime> laneDates,
   required DateTime selectedDate,
+  int visibleDays = 7,
   double headerHeight = 0,
   double topDockHeight = 0,
   double timedScrollOffset = 0,
   WeekHourAxis? axis,
   int allDayReserveHours = 0,
+  double leftInset = 0,
 }) {
   if (columnWidth <= 0 || laneDates.isEmpty) return null;
-  final lanes = weekCarouselLanes(dates: laneDates, selectedDate: selectedDate);
+  final days = visibleDays == 3 ? 3 : 7;
+  final lanes = weekCarouselLanes(
+    dates: laneDates,
+    selectedDate: selectedDate,
+    visibleDays: days,
+    viewportStartIndex: weekCarouselViewportStartIndex(
+      offset: scrollOffset,
+      columnWidth: columnWidth,
+      dayCount: laneDates.length,
+      visibleDays: days,
+    ),
+  );
   final dates = [for (final lane in lanes) lane.date];
   return weekDropTargetAt(
     globalPosition: globalPosition,
@@ -156,6 +170,7 @@ WeekDropTarget? weekCarouselDropTargetAt({
     columnWidth: columnWidth,
     dayDates: dates,
     scrollOffset: scrollOffset,
+    leftInset: leftInset,
     headerHeight: headerHeight,
     topDockHeight: topDockHeight,
     timedScrollOffset: timedScrollOffset,
@@ -173,6 +188,7 @@ WeekDropPreview? weekDropPreviewForTarget({
   required WeekDropTarget? target,
   AppEvent? dragging,
   WeekGridSlot? draggingSlot,
+  int? durationMinutes,
 }) {
   if (target == null) return null;
   if (target.minutesOfDay == null || target.isAllDayHost) return null;
@@ -188,6 +204,7 @@ WeekDropPreview? weekDropPreviewForTarget({
     date: target.date,
     event: dragging,
     startMinutes: target.minutesOfDay!,
+    durationMinutes: durationMinutes,
   );
 }
 
@@ -227,7 +244,7 @@ WeekDropPreview? weekDropPreviewForTarget({
   }
 
   TimeOfDay? startTime;
-  if (event.isTimed &&
+  if (event.kind == CalendarEntryKind.event &&
       !target.isAllDayHost &&
       target.minutesOfDay != null) {
     startTime = timeOfDayFromMinutes(
@@ -236,17 +253,15 @@ WeekDropPreview? weekDropPreviewForTarget({
   }
 
   // Same timed slot no-op.
-  if (startTime != null &&
-      event.isTimed &&
-      event.isOnDate(target.date)) {
+  if (startTime != null && event.isTimed && event.isOnDate(target.date)) {
     final movedMinutes = startTime.hour * 60 + startTime.minute;
     if (movedMinutes == eventStartMinutesOfDay(event)) {
       return (date: target.date, startTime: startTime, accepted: false);
     }
   }
 
-  // Same-day all-day no-op.
-  if (startTime == null && event.isOnDate(target.date)) {
+  // Same-day all-day stays all-day.
+  if (startTime == null && event.isOnDate(target.date) && !event.isTimed) {
     return (date: target.date, startTime: null, accepted: false);
   }
 

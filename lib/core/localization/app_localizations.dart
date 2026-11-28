@@ -4,6 +4,7 @@ import '../../booking/booking_types.dart';
 import '../../calendar/calendar_types.dart';
 import '../../calendar/event_time_utils.dart';
 import '../../finance/pay_types.dart';
+import '../../finance/savings_goal_types.dart';
 import '../../data/events/recurrence_engine.dart';
 import '../../data/profiles/profile_kind.dart';
 

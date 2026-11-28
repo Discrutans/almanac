@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:almanac/data/profiles/context_profile_repository.dart';
 import 'package:almanac/data/profiles/profile_kind.dart';
@@ -13,6 +14,7 @@ void main() {
     test('starts with one default profile', () {
       expect(repo.getAll().length, 1);
       expect(repo.getActive().name, 'Личный');
+      expect(repo.getActive().themeMode, ThemeMode.system);
     });
 
     test('creates unlimited profiles', () {

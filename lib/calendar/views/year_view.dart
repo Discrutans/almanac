@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../data/holidays/russian_holidays.dart';
 import '../../state/calendar_filter_providers.dart';
 import '../../core/theme/almanac_tokens.dart';
 import '../../core/ui/almanac_card.dart';
@@ -16,6 +17,8 @@ class YearCalendarView extends StatelessWidget {
     required this.focusedMonth,
     required this.events,
     required this.onMonthSelected,
+    this.onDateSelected,
+    this.onDateLongPress,
     required this.activeProfileId,
     this.colorFilter = const {},
   });
@@ -23,8 +26,13 @@ class YearCalendarView extends StatelessWidget {
   final DateTime focusedMonth;
   final List<AppEvent> events;
   final ValueChanged<DateTime> onMonthSelected;
+  final ValueChanged<DateTime>? onDateSelected;
+  final ValueChanged<DateTime>? onDateLongPress;
   final String activeProfileId;
   final Set<int> colorFilter;
+
+  static ValueKey<String> miniCellKey(DateTime date) =>
+      ValueKey('year-mini-${date.year}-${date.month}-${date.day}');
 
   @override
   Widget build(BuildContext context) {
@@ -99,7 +107,9 @@ class YearCalendarView extends StatelessWidget {
                             eventsIndex: eventsIndex,
                             activeProfileId: activeProfileId,
                             colorFilter: colorFilter,
-                            onTap: () => onMonthSelected(monthDate),
+                            onMonthTap: () => onMonthSelected(monthDate),
+                            onDateSelected: onDateSelected,
+                            onDateLongPress: onDateLongPress,
                           ),
                         ),
                       );
@@ -136,7 +146,9 @@ class _YearMonthCard extends StatelessWidget {
     required this.eventsIndex,
     required this.activeProfileId,
     required this.colorFilter,
-    required this.onTap,
+    required this.onMonthTap,
+    this.onDateSelected,
+    this.onDateLongPress,
   });
 
   final int month;
@@ -147,7 +159,9 @@ class _YearMonthCard extends StatelessWidget {
   final Map<DateTime, List<AppEvent>> eventsIndex;
   final String activeProfileId;
   final Set<int> colorFilter;
-  final VoidCallback onTap;
+  final VoidCallback onMonthTap;
+  final ValueChanged<DateTime>? onDateSelected;
+  final ValueChanged<DateTime>? onDateLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -157,7 +171,6 @@ class _YearMonthCard extends StatelessWidget {
     return AlmanacCard(
       elevated: false,
       bordered: false,
-      onTap: onTap,
       padding: const EdgeInsets.fromLTRB(
         AlmanacSpacing.xs,
         AlmanacSpacing.sm,
@@ -170,13 +183,17 @@ class _YearMonthCard extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  monthName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 13,
+                child: InkWell(
+                  onTap: onMonthTap,
+                  borderRadius: AlmanacRadius.control,
+                  child: Text(
+                    monthName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
               ),
@@ -207,6 +224,8 @@ class _YearMonthCard extends StatelessWidget {
             eventsIndex: eventsIndex,
             activeProfileId: activeProfileId,
             colorFilter: colorFilter,
+            onDateSelected: onDateSelected,
+            onDateLongPress: onDateLongPress,
           ),
         ],
       ),
@@ -287,6 +306,8 @@ class _YearMiniGrid extends StatelessWidget {
     required this.eventsIndex,
     required this.activeProfileId,
     required this.colorFilter,
+    this.onDateSelected,
+    this.onDateLongPress,
   });
 
   final int month;
@@ -294,6 +315,8 @@ class _YearMiniGrid extends StatelessWidget {
   final Map<DateTime, List<AppEvent>> eventsIndex;
   final String activeProfileId;
   final Set<int> colorFilter;
+  final ValueChanged<DateTime>? onDateSelected;
+  final ValueChanged<DateTime>? onDateLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -302,34 +325,69 @@ class _YearMiniGrid extends StatelessWidget {
       fixedWeekCount: yearMiniWeekCount,
     );
     const weekCount = yearMiniWeekCount;
+    const gap = 2.0;
 
-    return AspectRatio(
-      aspectRatio: 7 / weekCount,
-      child: Column(
-        children: List.generate(weekCount, (weekIndex) {
-          return Expanded(
-            child: Padding(
-              padding: EdgeInsets.only(top: weekIndex > 0 ? 2 : 0),
-              child: Row(
-                children: List.generate(7, (dayIndex) {
-                  final date = dates[weekIndex * 7 + dayIndex];
-                  return Expanded(
-                    child: _YearMiniCell(
-                      date: date,
-                      inFocusedMonth: date.month == month,
-                      events: date.month == month
-                          ? eventsForDay(eventsIndex, date)
-                          : const <AppEvent>[],
-                      activeProfileId: activeProfileId,
-                      colorFilter: colorFilter,
-                    ),
-                  );
-                }),
-              ),
-            ),
-          );
-        }),
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cell = ((constraints.maxWidth - gap * 6) / 7).clamp(
+          0.0,
+          double.infinity,
+        );
+        return SizedBox(
+          height: cell * weekCount + gap * (weekCount - 1),
+          child: Column(
+            children: [
+              for (var weekIndex = 0; weekIndex < weekCount; weekIndex++) ...[
+                if (weekIndex > 0) const SizedBox(height: gap),
+                SizedBox(
+                  height: cell,
+                  child: Row(
+                    children: [
+                      for (var dayIndex = 0; dayIndex < 7; dayIndex++) ...[
+                        if (dayIndex > 0) const SizedBox(width: gap),
+                        SizedBox(
+                          width: cell,
+                          height: cell,
+                          child: _YearMiniCell(
+                            date: dates[weekIndex * 7 + dayIndex],
+                            inFocusedMonth:
+                                dates[weekIndex * 7 + dayIndex].month == month,
+                            events:
+                                dates[weekIndex * 7 + dayIndex].month == month
+                                ? eventsForDay(
+                                    eventsIndex,
+                                    dates[weekIndex * 7 + dayIndex],
+                                  )
+                                : const <AppEvent>[],
+                            activeProfileId: activeProfileId,
+                            colorFilter: colorFilter,
+                            onTap:
+                                dates[weekIndex * 7 + dayIndex].month ==
+                                        month &&
+                                    onDateSelected != null
+                                ? () => onDateSelected!(
+                                    dates[weekIndex * 7 + dayIndex],
+                                  )
+                                : null,
+                            onLongPress:
+                                dates[weekIndex * 7 + dayIndex].month ==
+                                        month &&
+                                    onDateLongPress != null
+                                ? () => onDateLongPress!(
+                                    dates[weekIndex * 7 + dayIndex],
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -341,6 +399,8 @@ class _YearMiniCell extends StatelessWidget {
     required this.events,
     required this.activeProfileId,
     required this.colorFilter,
+    this.onTap,
+    this.onLongPress,
   });
 
   final DateTime date;
@@ -348,11 +408,20 @@ class _YearMiniCell extends StatelessWidget {
   final List<AppEvent> events;
   final String activeProfileId;
   final Set<int> colorFilter;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   bool get hasEvents => events.isNotEmpty;
 
   bool get isWeekend =>
       date.weekday == DateTime.saturday || date.weekday == DateTime.sunday;
+
+  RussianHoliday? get holiday =>
+      inFocusedMonth ? RussianHolidays.onDate(date) : null;
+
+  bool get isHoliday => holiday != null;
+
+  bool get isDayOff => isWeekend || isHoliday;
 
   bool get isToday {
     final now = DateTime.now();
@@ -395,57 +464,58 @@ class _YearMiniCell extends StatelessWidget {
             selectionColor: highlight.accentEnd,
             accentEnd: highlight.accentEnd,
           )
-        : isWeekend
-        ? almanac.weekend.withValues(alpha: 0.07)
+        : isDayOff
+        ? almanac.weekend.withValues(alpha: 0.12)
         : scheme.surfaceContainerHighest.withValues(alpha: 0.18);
 
-    return Padding(
-      padding: const EdgeInsets.all(0.5),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(AlmanacRadius.xxs),
-          border: isToday
-              ? Border.all(color: highlight.accentEnd, width: 1.5)
-              : null,
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(AlmanacRadius.xxs),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 0.5),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _MiniDayBadge(
-                    day: date.day,
-                    isToday: isToday,
-                    isWeekend: isWeekend,
+    Widget cell = Material(
+      key: YearCalendarView.miniCellKey(date),
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        borderRadius: AlmanacRadius.control,
+        child: SizedBox.expand(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: AlmanacRadius.control,
+              border: isToday
+                  ? Border.all(color: highlight.accentEnd, width: 1.5)
+                  : null,
+            ),
+            child: ClipRRect(
+              borderRadius: AlmanacRadius.control,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 1,
+                    vertical: 0.5,
                   ),
-                  if (visibleEvents.isNotEmpty) ...[
-                    const SizedBox(height: 1),
-                    EventDayMarkers(
-                      events: prioritizeEventsForProfile(
-                        visibleEvents,
-                        activeProfileId,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _MiniDayBadge(
+                        day: date.day,
+                        isToday: isToday,
+                        isDayOff: isDayOff,
                       ),
-                      activeProfileId: activeProfileId,
-                      style: EventDayMarkerStyle.dots,
-                      dense: true,
-                      maxVisible: 2,
-                      showOverflowCount: false,
-                      showPlusWhenOverflow: true,
-                    ),
-                  ],
-                ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
         ),
       ),
     );
+    final holidayName = holiday?.name;
+    if (holidayName != null) {
+      cell = Tooltip(message: holidayName, child: cell);
+    }
+    return cell;
   }
 }
 
@@ -453,12 +523,12 @@ class _MiniDayBadge extends StatelessWidget {
   const _MiniDayBadge({
     required this.day,
     required this.isToday,
-    required this.isWeekend,
+    required this.isDayOff,
   });
 
   final int day;
   final bool isToday;
-  final bool isWeekend;
+  final bool isDayOff;
 
   @override
   Widget build(BuildContext context) {
@@ -472,10 +542,10 @@ class _MiniDayBadge extends StatelessWidget {
       style: Theme.of(context).textTheme.labelSmall?.copyWith(
         fontSize: 8,
         height: 1,
-        fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
+        fontWeight: isToday || isDayOff ? FontWeight.w800 : FontWeight.w600,
         color: isToday
             ? highlight.accentEnd
-            : isWeekend
+            : isDayOff
             ? almanac.weekend
             : scheme.onSurface,
       ),

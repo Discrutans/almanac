@@ -10,6 +10,7 @@ import '../event_time_utils.dart';
 import '../event_profile_visual.dart';
 import '../event_display_info.dart';
 import 'forms/checklist_tree.dart';
+import 'forms/checklist_view.dart';
 import '../../pomodoro/pomodoro_live_indicator.dart';
 import 'schedule_quick_actions_bar.dart';
 import 'forms/move_event_to_date_sheet.dart';
@@ -28,7 +29,7 @@ class EventListItem extends StatefulWidget {
     required this.onEditEvent,
     this.onViewEvent,
     required this.onDeleteEvent,
-    required this.onEventUpdated,
+    this.onEventUpdated,
     this.onShiftQuickAction,
     this.onMoveToDate,
     this.compactActions = false,
@@ -45,7 +46,7 @@ class EventListItem extends StatefulWidget {
   final ValueChanged<AppEvent> onEditEvent;
   final ValueChanged<AppEvent>? onViewEvent;
   final EventDeleteCallback onDeleteEvent;
-  final ValueChanged<AppEvent> onEventUpdated;
+  final ValueChanged<AppEvent>? onEventUpdated;
   final ShiftQuickActionCallback? onShiftQuickAction;
   final EventMoveToDateCallback? onMoveToDate;
   final bool compactActions;
@@ -113,10 +114,12 @@ class _EventListItemState extends State<EventListItem> {
     final showInlineActions = !widget.compactActions;
     final caps = widget.event.capabilities;
     final danger = context.almanacColors.danger;
-    final shellColor = colorScheme.surfaceContainerHighest;
     final cardOpacity = widget.dimmed
         ? 0.38
         : eventProfileCardOpacity(widget.event, widget.activeProfileId);
+    final shellColor = colorScheme.surfaceContainerHighest.withValues(
+      alpha: colorScheme.surfaceContainerHighest.a * cardOpacity,
+    );
 
     final canMove =
         widget.onMoveToDate != null &&
@@ -143,127 +146,97 @@ class _EventListItemState extends State<EventListItem> {
       checklistBuilder: _buildChecklist,
     );
 
-    return Opacity(
-      opacity: cardOpacity,
-      child: AlmanacCard(
-        padding: EdgeInsets.zero,
-        child: widget.enableSwipe
-            ? Slidable(
-                key: ValueKey('slidable-${widget.event.id}'),
-                closeOnScroll: true,
-                startActionPane: canMove
-                    ? ActionPane(
-                        motion: const BehindMotion(),
-                        extentRatio: 0.28,
-                        dragDismissible: false,
-                        openThreshold: 0.12,
-                        children: [
-                          SlidableAction(
-                            flex: 1,
-                            autoClose: true,
-                            onPressed: (actionContext) async {
-                              final target = await MoveEventToDateSheet.pick(
-                                context: actionContext,
-                                initialDate: widget.event.start,
-                              );
-                              if (target != null) {
-                                widget.onMoveToDate!(widget.event, target);
-                              }
-                              if (actionContext.mounted) {
-                                await Slidable.of(actionContext)?.close();
-                              }
-                            },
-                            backgroundColor: colorScheme.primaryContainer,
-                            foregroundColor: colorScheme.onPrimaryContainer,
-                            icon: Icons.event_available_outlined,
-                            label: l10n.scheduleOnDayAction,
-                          ),
-                        ],
-                      )
-                    : null,
-                endActionPane: caps.canSwipeDelete
-                    ? ActionPane(
-                        motion: const BehindMotion(),
-                        extentRatio: 0.22,
-                        dragDismissible: false,
-                        openThreshold: 0.12,
-                        dismissible: DismissiblePane(
-                          confirmDismiss: _handleDelete,
-                          closeOnCancel: true,
-                          onDismissed: () {},
+    return AlmanacCard(
+      padding: EdgeInsets.zero,
+      elevated: false,
+      child: widget.enableSwipe
+          ? Slidable(
+              key: ValueKey('slidable-${widget.event.id}'),
+              closeOnScroll: true,
+              startActionPane: canMove
+                  ? ActionPane(
+                      motion: const BehindMotion(),
+                      extentRatio: 0.28,
+                      dragDismissible: false,
+                      openThreshold: 0.12,
+                      children: [
+                        SlidableAction(
+                          flex: 1,
+                          autoClose: true,
+                          onPressed: (actionContext) async {
+                            final target = await MoveEventToDateSheet.pick(
+                              context: actionContext,
+                              initialDate: widget.event.start,
+                            );
+                            if (target != null) {
+                              widget.onMoveToDate!(widget.event, target);
+                            }
+                            if (actionContext.mounted) {
+                              await Slidable.of(actionContext)?.close();
+                            }
+                          },
+                          backgroundColor: colorScheme.primaryContainer,
+                          foregroundColor: colorScheme.onPrimaryContainer,
+                          icon: Icons.event_available_outlined,
+                          label: l10n.scheduleOnDayAction,
                         ),
-                        children: [
-                          SlidableAction(
-                            flex: 1,
-                            autoClose: true,
-                            onPressed: _runDeleteAction,
-                            backgroundColor: danger,
-                            foregroundColor: colorScheme.onError,
-                            icon: Icons.delete_outline,
-                            label: l10n.swipeToDelete,
-                          ),
-                        ],
-                      )
-                    : null,
-                child: card,
-              )
-            : card,
-      ),
+                      ],
+                    )
+                  : null,
+              endActionPane: caps.canSwipeDelete
+                  ? ActionPane(
+                      motion: const BehindMotion(),
+                      extentRatio: 0.22,
+                      dragDismissible: false,
+                      openThreshold: 0.12,
+                      dismissible: DismissiblePane(
+                        confirmDismiss: _handleDelete,
+                        closeOnCancel: true,
+                        onDismissed: () {},
+                      ),
+                      children: [
+                        SlidableAction(
+                          flex: 1,
+                          autoClose: true,
+                          onPressed: _runDeleteAction,
+                          backgroundColor: danger,
+                          foregroundColor: colorScheme.onError,
+                          icon: Icons.delete_outline,
+                          label: l10n.swipeToDelete,
+                        ),
+                      ],
+                    )
+                  : null,
+              child: card,
+            )
+          : card,
     );
   }
 
   Widget _buildChecklist(List<ChecklistItem> items, int level) {
-    final entries = flattenChecklistTree(items, depth: level);
     final compact = widget.dense;
-    final l10n = AppLocalizations.of(context);
-    final total = widget.event.checklistTotalCount;
-    final completed = widget.event.checklistCompletedCount;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (compact && total > 0) ...[
-          CompactChecklistProgress(
-            completed: completed,
-            total: total,
-            color: widget.event.color,
-            label: l10n.checklistsProgress(completed, total),
-          ),
-          const SizedBox(height: AlmanacSpacing.xxs),
-        ],
-        ...entries.map((entry) {
-          final item = entry.item;
-          return ChecklistListItemTile(
-            entry: entry,
-            accentColor: widget.event.color,
-            compact: compact,
-            onToggle: (value) => _toggleChecklistItem(item.id),
-          );
-        }),
-      ],
-    );
-  }
-
-  void _toggleChecklistItem(String id) {
-    setState(() {
-      _checklist = _toggleItems(id, _checklist);
-      widget.onEventUpdated(widget.event.copyWith(checklist: _checklist));
-    });
-  }
-
-  List<ChecklistItem> _toggleItems(String id, List<ChecklistItem> items) {
-    return items.map((item) => _toggleItem(id, item)).toList();
-  }
-
-  ChecklistItem _toggleItem(String id, ChecklistItem item) {
-    if (item.id == id) {
-      return item.copyWith(completed: !item.completed);
+    if (compact && !_expanded && !widget.checklistsAlwaysExpanded) {
+      final l10n = AppLocalizations.of(context);
+      final total = widget.event.checklistTotalCount;
+      final completed = widget.event.checklistCompletedCount;
+      if (total <= 0) return const SizedBox.shrink();
+      return CompactChecklistProgress(
+        completed: completed,
+        total: total,
+        color: widget.event.color,
+        label: l10n.checklistsProgress(completed, total),
+      );
     }
 
-    return item.copyWith(
-      children: item.children.map((child) {
-        return _toggleItem(id, child);
-      }).toList(),
+    return ChecklistView(
+      items: items,
+      compact: compact,
+      progressColor: widget.event.color,
+      onChanged: widget.onEventUpdated == null
+          ? null
+          : (next) {
+              widget.onEventUpdated!(widget.event.copyWith(checklist: next));
+            },
     );
   }
 }

@@ -42,37 +42,4 @@ void main() {
       expect(link?.serverOrigin, 'http://localhost:8080');
     });
   });
-
-  group('parseWorkspaceInvite', () {
-    test('almanac connect scheme', () {
-      final invite = parseWorkspaceInvite(
-        Uri.parse(
-          'almanac://connect?server=http%3A%2F%2F192.168.1.10%3A8080&key=abc&profile=default&kind=collaborative',
-        ),
-      );
-      expect(invite?.serverOrigin, 'http://192.168.1.10:8080');
-      expect(invite?.apiKey, 'abc');
-      expect(invite?.profileId, 'default');
-    });
-
-    test('http connect landing', () {
-      final invite = parseWorkspaceInvite(
-        Uri.parse('http://192.168.1.10:8080/connect?key=secret&profile=work'),
-      );
-      expect(invite?.serverOrigin, 'http://192.168.1.10:8080');
-      expect(invite?.apiKey, 'secret');
-      expect(invite?.profileId, 'work');
-    });
-
-    test('rejects personal kind', () {
-      expect(
-        parseWorkspaceInvite(
-          Uri.parse(
-            'almanac://connect?server=http://192.168.1.10:8080&key=abc&kind=personal',
-          ),
-        ),
-        isNull,
-      );
-    });
-  });
 }

@@ -10,25 +10,31 @@ void main() {
   group('weekHourHeightForZoom', () {
     test('levels are strip multiples', () {
       const strip = 46.0;
-      expect(weekHourHeightForZoom(strip, 1), strip);
-      expect(weekHourHeightForZoom(strip, 2), strip * 2);
+      expect(weekHourHeightForZoom(strip, 1), strip * kWeekHourHeightFromStrip);
+      expect(
+        weekHourHeightForZoom(strip, 2),
+        strip * kWeekHourHeightFromStrip * 2,
+      );
     });
 
     test('clamps level', () {
       const strip = 40.0;
-      expect(weekHourHeightForZoom(strip, 0), strip);
-      expect(weekHourHeightForZoom(strip, 9), strip * 2);
+      expect(weekHourHeightForZoom(strip, 0), strip * kWeekHourHeightFromStrip);
+      expect(
+        weekHourHeightForZoom(strip, 9),
+        strip * kWeekHourHeightFromStrip * 2,
+      );
     });
   });
 
   group('weekHourZoomLevelNearest', () {
     test('picks nearest of 1/2', () {
       const strip = 50.0;
-      expect(weekHourZoomLevelNearest(strip, 50), 1);
-      expect(weekHourZoomLevelNearest(strip, 100), 2);
+      expect(weekHourZoomLevelNearest(strip, 39), 1);
+      expect(weekHourZoomLevelNearest(strip, 78), 2);
       expect(weekHourZoomLevelNearest(strip, 150), 2);
-      expect(weekHourZoomLevelNearest(strip, 74), 1);
-      expect(weekHourZoomLevelNearest(strip, 76), 2);
+      expect(weekHourZoomLevelNearest(strip, 50), 1);
+      expect(weekHourZoomLevelNearest(strip, 70), 2);
     });
   });
 
@@ -65,7 +71,7 @@ void main() {
         zoomLevel: 1,
         stripHeight: 50,
       );
-      expect(controller.hourHeight, 50);
+      expect(controller.hourHeight, 50 * kWeekHourHeightFromStrip);
 
       controller.handlePointerDown(
         const PointerDownEvent(pointer: 1, position: Offset(0, 0)),
@@ -76,7 +82,10 @@ void main() {
       controller.handlePointerMove(
         const PointerMoveEvent(pointer: 2, position: Offset(220, 0)),
       );
-      expect(controller.hourHeight, greaterThan(50));
+      expect(
+        controller.hourHeight,
+        greaterThan(50 * kWeekHourHeightFromStrip),
+      );
 
       final result = controller.handlePointerUp(
         const PointerUpEvent(pointer: 2, position: Offset(220, 0)),

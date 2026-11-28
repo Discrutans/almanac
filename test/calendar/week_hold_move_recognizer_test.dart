@@ -66,6 +66,37 @@ void main() {
     await gesture.up();
   });
 
+  testWidgets('horizontal swipe rejects hold so the carousel can scroll', (
+    tester,
+  ) async {
+    var rejected = false;
+    var accepted = false;
+    await tester.pumpWidget(
+      _harness(
+        create: () => WeekHoldMoveRecognizer(
+          delay: const Duration(milliseconds: 280),
+          allowPointer: (_) => true,
+        )
+          ..onHoldRejected = () {
+            rejected = true;
+          }
+          ..onHoldAccepted = (_) {
+            accepted = true;
+          },
+      ),
+    );
+
+    final gesture = await tester.startGesture(const Offset(150, 200));
+    await tester.pump();
+    await gesture.moveBy(const Offset(24, 4));
+    await tester.pump();
+    expect(rejected, isTrue);
+    expect(accepted, isFalse);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(accepted, isFalse);
+    await gesture.up();
+  });
+
   testWidgets('allowPointer false never accepts hold', (tester) async {
     var accepted = false;
     await tester.pumpWidget(

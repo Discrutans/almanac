@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/ui/almanac_time_field.dart';
 import '../../data/events/event_repository.dart';
@@ -223,17 +224,52 @@ class CalendarEventService {
     required AppEvent event,
     required DateTime targetDate,
     TimeOfDay? startTime,
+    int intervalIndex = 0,
   }) {
-    if (startTime == null || !event.isTimed) {
+    final day = DateTime(targetDate.year, targetDate.month, targetDate.day);
+    if (startTime == null) {
+      if (event.isTimed) {
+        final converted = convertTimedEventToAllDay(event, day);
+        return persistWeekGridEdit(original: event, updated: converted);
+      }
       return movePersonalEventToDate(event: event, targetDate: targetDate);
     }
-    final day = DateTime(targetDate.year, targetDate.month, targetDate.day);
-    final moved = shiftEventToCalendarDateTime(event, day, startTime);
+    if (!event.isTimed && event.kind != CalendarEntryKind.event) {
+      return movePersonalEventToDate(event: event, targetDate: targetDate);
+    }
+    final moved = intervalIndex == 0
+        ? shiftEventToCalendarDateTime(event, day, startTime)
+        : shiftEventWindowToCalendarDateTime(
+            event,
+            day,
+            startTime,
+            intervalIndex: intervalIndex,
+          );
     final sameSlot =
         event.isOnDate(day) &&
-        eventStartMinutesOfDay(event) == eventStartMinutesOfDay(moved);
+        eventStartMinutesOfDay(moved) == eventStartMinutesOfDay(event) &&
+        listEquals(moved.extraIntervals, event.extraIntervals);
     if (sameSlot) return null;
-    return _moveWeekEvent(event: event, targetDate: day, startTime: startTime);
+    AppEvent withParent = moved;
+    if (event.isTimed && !event.isFromWorkSchedule) {
+      final ranges = eventWindowMinuteRanges(moved);
+      final range = ranges.isEmpty
+          ? (
+              start: eventStartMinutesOfDay(moved),
+              end: eventDisplayEndMinutesOfDay(moved),
+            )
+          : ranges[intervalIndex.clamp(0, ranges.length - 1)];
+      final parent = resolveParentShiftEvent(
+        startMinutes: range.start,
+        endMinutes: range.end,
+        dayEvents: conflictMasters(),
+      );
+      withParent = moved.copyWith(
+        parentEventId: parent?.id,
+        clearParentEventId: parent == null,
+      );
+    }
+    return persistWeekGridEdit(original: event, updated: withParent);
   }
 
   /// Меняет длительность timed-события (ручки на сетке недели).
@@ -241,6 +277,7 @@ class CalendarEventService {
     required AppEvent event,
     required int startMinutes,
     required int endMinutes,
+    int intervalIndex = 0,
   }) {
     if (!event.isTimed) {
       throw StateError('Event cannot be resized');
@@ -250,6 +287,7 @@ class CalendarEventService {
       event,
       startMinutes: startMinutes,
       endMinutes: endMinutes,
+      intervalIndex: intervalIndex,
     );
     return persistWeekGridEdit(original: event, updated: resized);
   }
@@ -259,7 +297,7 @@ class CalendarEventService {
     required DateTime targetDate,
     required TimeOfDay? startTime,
   }) {
-    final moved = startTime != null && event.isTimed
+    final moved = startTime != null
         ? shiftEventToCalendarDateTime(event, targetDate, startTime)
         : shiftEventToCalendarDate(event, targetDate);
     AppEvent withParent = moved;
@@ -283,7 +321,8 @@ class CalendarEventService {
     required AppEvent original,
     required AppEvent updated,
   }) {
-    if (!original.capabilities.canMoveOnWeekGrid) {
+    if (!original.capabilities.canMoveOnWeekGrid &&
+        !original.capabilities.editsCreateScheduleOverride) {
       throw StateError('Event cannot be moved on week grid');
     }
 
@@ -417,9 +456,14 @@ class CalendarEventService {
   void applyShiftQuickAction({
     required AppEvent source,
     required ShiftQuickAction action,
+    int? overtimeMinutes,
   }) {
     if (!source.capabilities.editsCreateScheduleOverride) return;
-    final updated = applyShiftQuickActionPatch(source: source, action: action);
+    final updated = applyShiftQuickActionPatch(
+      source: source,
+      action: action,
+      overtimeMinutes: overtimeMinutes,
+    );
     persistEditedEvent(original: source, updated: updated);
   }
 }

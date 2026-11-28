@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import '../../../data/holidays/russian_holidays.dart';
 import '../../../core/theme/almanac_tokens.dart';
+import '../../calendar_entry_capabilities.dart';
+import '../../calendar_event_index.dart';
 import '../../calendar_types.dart';
 import 'event_day_markers.dart';
 
@@ -13,6 +17,13 @@ class DateCellLayout {
 
   /// Сколько дней показывает недельная карусель на узких экранах.
   static const int weekCarouselVisibleDays = 3;
+
+  static const int weekVisibleDaysWeek = 7;
+  static const int weekVisibleDaysCompact = 3;
+
+  static int clampWeekVisibleDays(int value) => value == weekVisibleDaysCompact
+      ? weekVisibleDaysCompact
+      : weekVisibleDaysWeek;
 
   /// Ширина одной колонки (совпадает с [WeekdayHeader]).
   static double columnWidth(double viewportWidth) => viewportWidth / 7;
@@ -32,10 +43,19 @@ class DateCellLayout {
     return isCompact(viewportWidth);
   }
 
-  /// Ширина одной колонки в режиме карусели (видно [weekCarouselVisibleDays]).
-  static double weekCarouselColumnWidth(double viewportWidth) {
+  /// Ширина одной колонки в режиме карусели (видно [visibleDays] дней).
+  ///
+  /// [hourGutter] — фиксированная ось времени слева; колонки делят остаток.
+  static double weekCarouselColumnWidth(
+    double viewportWidth, {
+    int visibleDays = weekCarouselVisibleDays,
+    double hourGutter = 0,
+  }) {
     if (viewportWidth <= 0) return minCellSide;
-    return viewportWidth / weekCarouselVisibleDays;
+    final days = clampWeekVisibleDays(visibleDays);
+    final usable = viewportWidth - hourGutter;
+    if (usable <= 0) return minCellSide;
+    return usable / days;
   }
 }
 
@@ -55,6 +75,7 @@ class DateCell extends StatelessWidget {
     this.holiday,
     this.colorFilterActive = false,
     this.matchesColorFilter = true,
+    this.onEventDropped,
   });
 
   final DateTime date;
@@ -69,6 +90,7 @@ class DateCell extends StatelessWidget {
   final RussianHoliday? holiday;
   final bool colorFilterActive;
   final bool matchesColorFilter;
+  final void Function(AppEvent event, DateTime date)? onEventDropped;
 
   List<AppEvent> get _orderedEvents {
     if (activeProfileId == null || events.isEmpty) return events;
@@ -78,6 +100,8 @@ class DateCell extends StatelessWidget {
   bool get hasEvents => events.isNotEmpty;
   bool get isWeekend =>
       date.weekday == DateTime.saturday || date.weekday == DateTime.sunday;
+  bool get isHoliday => holiday != null;
+  bool get isDayOff => isWeekend || isHoliday;
   bool get isToday {
     final now = DateTime.now();
     return date.year == now.year &&
@@ -86,6 +110,8 @@ class DateCell extends StatelessWidget {
   }
 
   static const int _maxMarkers = 3;
+  static const double holidayStarSize = 16;
+  static const double holidayStarSizeCompact = 13;
 
   /// Высота нижней полосы маркеров — одинакова у всех ячеек сетки.
   static double markersBandHeight(bool compact) {
@@ -108,7 +134,7 @@ class DateCell extends StatelessWidget {
     final markersHeight = markersBandHeight(compact);
     final borderWidth = 1.5;
 
-    return SizedBox.expand(
+    final cell = SizedBox.expand(
       child: RepaintBoundary(
         child: Opacity(
           opacity: dimmed ? 0.38 : 1,
@@ -145,61 +171,63 @@ class DateCell extends StatelessWidget {
                         final showMarkers =
                             cellConstraints.maxHeight >= markersHeight + 8;
                         return Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          clipBehavior: Clip.none,
                           children: [
-                            Expanded(
-                              child: Center(
-                                child: _DayNumberBadge(
-                                  day: date.day,
-                                  selected: selected,
-                                  inFocusedMonth: inFocusedMonth,
-                                  isWeekend: isWeekend,
-                                  isToday: isToday,
-                                  compact: compact,
-                                  highlightColor: highlight.accentEnd,
-                                  colorScheme: colorScheme,
-                                  weekendColor: almanac.weekend,
-                                  mutedColor: almanac.muted,
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                  child: Center(
+                                    child: _DayNumberBadge(
+                                      day: date.day,
+                                      selected: selected,
+                                      inFocusedMonth: inFocusedMonth,
+                                      isDayOff: isDayOff,
+                                      isToday: isToday,
+                                      compact: compact,
+                                      highlightColor: highlight.accentEnd,
+                                      colorScheme: colorScheme,
+                                      weekendColor: almanac.weekend,
+                                      mutedColor: almanac.muted,
+                                    ),
+                                  ),
+                                ),
+                                if (showMarkers)
+                                  SizedBox(
+                                    height: markersHeight,
+                                    child: hasEvents && inFocusedMonth
+                                        ? Align(
+                                            alignment: Alignment.bottomCenter,
+                                            child: EventDayMarkers(
+                                              events: _orderedEvents,
+                                              compact: compact,
+                                              selected: selected,
+                                              activeProfileId: activeProfileId,
+                                              maxVisible: _maxMarkers,
+                                              showOverflowCount: true,
+                                              style: EventDayMarkerStyle.dots,
+                                            ),
+                                          )
+                                        : null,
+                                  ),
+                              ],
+                            ),
+                            if (holiday != null && inFocusedMonth)
+                              Positioned(
+                                top: compact ? -1 : 0,
+                                right: compact ? -1 : 0,
+                                child: HolidayStarMark(
+                                  key: ValueKey(
+                                    'holiday-star-${date.year}-${date.month}-${date.day}',
+                                  ),
+                                  size: compact
+                                      ? holidayStarSizeCompact
+                                      : holidayStarSize,
+                                  color: almanac.weekend,
+                                  halo: colorScheme.surface,
                                 ),
                               ),
-                            ),
-                            if (showMarkers)
-                              SizedBox(
-                                height: markersHeight,
-                                child: hasEvents && inFocusedMonth
-                                    ? Align(
-                                        alignment: Alignment.bottomCenter,
-                                        child: EventDayMarkers(
-                                          events: _orderedEvents,
-                                          compact: compact,
-                                          selected: selected,
-                                          activeProfileId: activeProfileId,
-                                          maxVisible: _maxMarkers,
-                                          showOverflowCount: true,
-                                          style: EventDayMarkerStyle.dots,
-                                        ),
-                                      )
-                                    : null,
-                              ),
                           ],
-                        ),
-                        if (holiday != null && inFocusedMonth && !compact)
-                          Positioned(
-                            top: 0,
-                            right: 0,
-                            child: Tooltip(
-                              message: holiday!.name,
-                              child: Icon(
-                                Icons.circle,
-                                size: 5,
-                                color: almanac.weekend.withValues(alpha: 0.85),
-                              ),
-                            ),
-                          ),
-                      ],
                         );
                       },
                     ),
@@ -210,6 +238,51 @@ class DateCell extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    final movable = _orderedEvents.where((event) {
+      return event.capabilities.canDragInWeekView;
+    }).firstOrNull;
+    Widget wrapped = cell;
+    if (holiday != null && inFocusedMonth) {
+      wrapped = Tooltip(message: holiday!.name, child: wrapped);
+    }
+    if (movable != null && onEventDropped != null) {
+      wrapped = LongPressDraggable<AppEvent>(
+        data: movable,
+        feedback: Material(
+          elevation: 6,
+          borderRadius: BorderRadius.circular(radius),
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: movable.color,
+                borderRadius: BorderRadius.circular(radius),
+              ),
+            ),
+          ),
+        ),
+        child: wrapped,
+      );
+    }
+    if (onEventDropped == null) return wrapped;
+    return DragTarget<AppEvent>(
+      onWillAcceptWithDetails: (details) {
+        return !isSameCalendarDay(details.data.start, date);
+      },
+      onAcceptWithDetails: (details) => onEventDropped!(details.data, date),
+      builder: (context, candidate, rejected) {
+        if (candidate.isEmpty) return wrapped;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border.all(color: highlight.accentEnd, width: 2),
+            borderRadius: BorderRadius.circular(radius),
+          ),
+          child: wrapped,
+        );
+      },
     );
   }
 
@@ -231,8 +304,8 @@ class DateCell extends StatelessWidget {
       );
     }
 
-    if (isWeekend) {
-      return almanac.weekend.withValues(alpha: 0.06);
+    if (isDayOff) {
+      return almanac.weekend.withValues(alpha: 0.12);
     }
 
     if (selected) {
@@ -248,7 +321,7 @@ class _DayNumberBadge extends StatelessWidget {
     required this.day,
     required this.selected,
     required this.inFocusedMonth,
-    required this.isWeekend,
+    required this.isDayOff,
     required this.isToday,
     required this.compact,
     required this.highlightColor,
@@ -260,7 +333,7 @@ class _DayNumberBadge extends StatelessWidget {
   final int day;
   final bool selected;
   final bool inFocusedMonth;
-  final bool isWeekend;
+  final bool isDayOff;
   final bool isToday;
   final bool compact;
   final Color highlightColor;
@@ -274,7 +347,7 @@ class _DayNumberBadge extends StatelessWidget {
         ? highlightColor
         : !inFocusedMonth
         ? mutedColor.withValues(alpha: 0.55)
-        : isWeekend
+        : isDayOff
         ? weekendColor
         : colorScheme.onSurface;
 
@@ -283,9 +356,105 @@ class _DayNumberBadge extends StatelessWidget {
       style: Theme.of(context).textTheme.labelLarge?.copyWith(
         color: textColor,
         fontSize: compact ? 11 : 14,
-        fontWeight: isToday || selected ? FontWeight.w800 : FontWeight.w600,
+        fontWeight: isToday || selected || isDayOff
+            ? FontWeight.w800
+            : FontWeight.w600,
         height: 1,
       ),
     );
   }
+}
+
+/// Пятиконечная звезда праздника: читаемые лучи, крупнее иконки-глифа.
+class HolidayStarMark extends StatelessWidget {
+  const HolidayStarMark({
+    super.key,
+    required this.color,
+    required this.size,
+    this.halo,
+  });
+
+  final Color color;
+  final double size;
+  final Color? halo;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: size,
+      child: CustomPaint(
+        painter: HolidayStarPainter(color: color, halo: halo),
+      ),
+    );
+  }
+}
+
+class HolidayStarPainter extends CustomPainter {
+  const HolidayStarPainter({required this.color, this.halo});
+
+  final Color color;
+  final Color? halo;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = holidayStarPath(size);
+    final haloColor = halo;
+    if (haloColor != null) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = haloColor.withValues(alpha: 0.92)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.6, size.width * 0.12)
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true,
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color.withValues(alpha: 0.95)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(0.9, size.width * 0.06)
+        ..strokeJoin = StrokeJoin.miter
+        ..strokeMiterLimit = 3
+        ..isAntiAlias = true,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant HolidayStarPainter oldDelegate) {
+    return oldDelegate.color != color || oldDelegate.halo != halo;
+  }
+}
+
+Path holidayStarPath(Size size) {
+  final cx = size.width / 2;
+  final cy = size.height / 2;
+  final outer = math.min(size.width, size.height) / 2;
+  final inner = outer * 0.4;
+  final path = Path();
+  for (var i = 0; i < 5; i++) {
+    final outerAngle = -math.pi / 2 + i * 2 * math.pi / 5;
+    final innerAngle = outerAngle + math.pi / 5;
+    final ox = cx + outer * math.cos(outerAngle);
+    final oy = cy + outer * math.sin(outerAngle);
+    final ix = cx + inner * math.cos(innerAngle);
+    final iy = cy + inner * math.sin(innerAngle);
+    if (i == 0) {
+      path.moveTo(ox, oy);
+    } else {
+      path.lineTo(ox, oy);
+    }
+    path.lineTo(ix, iy);
+  }
+  path.close();
+  return path;
 }

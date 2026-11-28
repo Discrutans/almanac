@@ -31,6 +31,7 @@ class TestCalendarFillCatalogList extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: AlmanacRadius.control,
+          clipBehavior: Clip.hardEdge,
           child: ListView.separated(
             padding: const EdgeInsets.symmetric(
               horizontal: AlmanacSpacing.xs,

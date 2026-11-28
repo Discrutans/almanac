@@ -23,12 +23,7 @@ class AlmanacAnimatedToolbarSlot extends StatelessWidget {
           alignment: Alignment.centerRight,
           widthFactor: visible ? 1 : 0,
           heightFactor: 1,
-          child: AnimatedOpacity(
-            duration: AlmanacDurations.smooth,
-            curve: visible ? AlmanacCurves.enter : AlmanacCurves.exit,
-            opacity: visible ? 1 : 0,
-            child: IgnorePointer(ignoring: !visible, child: child),
-          ),
+          child: IgnorePointer(ignoring: !visible, child: child),
         ),
       ),
     );
@@ -70,15 +65,12 @@ Widget almanacCalendarViewTransition(
   );
 
   if (direction == 0) {
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.03),
-          end: Offset.zero,
-        ).animate(curved),
-        child: child,
-      ),
+    return SlideTransition(
+      position: Tween<Offset>(
+        begin: const Offset(0, 0.03),
+        end: Offset.zero,
+      ).animate(curved),
+      child: child,
     );
   }
 
@@ -87,10 +79,7 @@ Widget almanacCalendarViewTransition(
       ? Tween<Offset>(begin: Offset(direction * 0.08, 0), end: Offset.zero)
       : Tween<Offset>(begin: Offset.zero, end: Offset(-direction * 0.08, 0));
 
-  return FadeTransition(
-    opacity: curved,
-    child: SlideTransition(position: tween.animate(curved), child: child),
-  );
+  return SlideTransition(position: tween.animate(curved), child: child);
 }
 
 Widget almanacTopPanelTransition(
@@ -111,6 +100,16 @@ Widget almanacBottomPanelTransition(
   return _verticalPanelTransition(animation, child, fromTop: false);
 }
 
+/// Диалог: без fade/slide контента. Барьер уже анимирует цвет.
+Widget almanacDialogTransition(
+  BuildContext context,
+  Animation<double> animation,
+  Animation<double> secondaryAnimation,
+  Widget child,
+) {
+  return RepaintBoundary(child: child);
+}
+
 Widget _verticalPanelTransition(
   Animation<double> animation,
   Widget child, {
@@ -126,9 +125,6 @@ Widget _verticalPanelTransition(
       begin: Offset(0, fromTop ? -1 : 1),
       end: Offset.zero,
     ).animate(curved),
-    child: FadeTransition(
-      opacity: Tween<double>(begin: 0.85, end: 1).animate(curved),
-      child: child,
-    ),
+    child: RepaintBoundary(child: child),
   );
 }

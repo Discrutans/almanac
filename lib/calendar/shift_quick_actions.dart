@@ -1,16 +1,18 @@
 import 'calendar_types.dart';
 
 /// Быстрые правки смены без открытия полной формы.
-enum ShiftQuickAction { toggleSkip, addOvertime30 }
+enum ShiftQuickAction { toggleSkip, setOvertime }
 
 extension ShiftQuickActionX on ShiftQuickAction {
-  static const overtimeStepMinutes = 30;
+  static const overtimeMaxHours = 12;
+  static const overtimeMaxMinutes = overtimeMaxHours * 60 + 59;
 }
 
 /// Применяет быстрое действие к смене (создаёт override при необходимости).
 AppEvent applyShiftQuickActionPatch({
   required AppEvent source,
   required ShiftQuickAction action,
+  int? overtimeMinutes,
 }) {
   switch (action) {
     case ShiftQuickAction.toggleSkip:
@@ -20,11 +22,17 @@ AppEvent applyShiftQuickActionPatch({
         clearOvertimeMinutes: skipped && source.overtimeMinutes != null,
         clearUnpaidMinutes: skipped && source.unpaidMinutes != null,
       );
-    case ShiftQuickAction.addOvertime30:
+    case ShiftQuickAction.setOvertime:
       if (source.shiftSkipped) return source;
-      final current = source.overtimeMinutes ?? 0;
-      return source.copyWith(
-        overtimeMinutes: current + ShiftQuickActionX.overtimeStepMinutes,
+      final minutes = (overtimeMinutes ?? 0).clamp(
+        0,
+        ShiftQuickActionX.overtimeMaxMinutes,
       );
+      if (minutes <= 0) {
+        return source.copyWith(
+          clearOvertimeMinutes: source.overtimeMinutes != null,
+        );
+      }
+      return source.copyWith(overtimeMinutes: minutes);
   }
 }

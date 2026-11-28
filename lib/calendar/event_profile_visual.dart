@@ -21,7 +21,7 @@ Color eventMarkerColor(
   final base = !isForeignProfileEvent(event, activeProfileId)
       ? event.color
       : event.color.withValues(alpha: 0.42);
-  if (accentEnd == null) return base;
+  if (accentEnd == null || event.isFromWorkSchedule) return base;
   return AlmanacBrand.resolveEventAccentColor(base, accentEnd);
 }
 
@@ -51,6 +51,6 @@ Color eventBackgroundAccent(
       ? alpha * 0.55
       : alpha;
   final tint = event.color.withValues(alpha: resolved);
-  if (accentEnd == null) return tint;
+  if (accentEnd == null || event.isFromWorkSchedule) return tint;
   return AlmanacBrand.resolveEventAccentColor(tint, accentEnd);
 }

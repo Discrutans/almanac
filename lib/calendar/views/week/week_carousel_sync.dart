@@ -1,16 +1,38 @@
 part of '../week_view.dart';
 
-/// Прокрутка, snap и смена недели в карусели.
+/// Camera driver. Walks [WeekSession] in layer order:
+/// layout/window → reveal → drop slot → toolbar.
 extension _WeekCarouselSync on _WeekCalendarViewState {
-  static const _scrollEpsilon = 1.5;
-
-  // --- Даты и видимость «Сегодня» ---
-
   List<DateTime> _displayDatesForSelected() {
-    if (_carousel) {
-      return weekCarouselWindowDates(windowStart: _resolvedCarouselWindowStart);
+    if (_carousel) return _session.dates;
+    return _wideWeekDates();
+  }
+
+  /// Wide 3-day window stays put on grid/slot taps; arrows rebase to selected.
+  List<DateTime> _wideWeekDates() {
+    if (_visibleDays != 3) {
+      return WeekCalendarView.visibleSpanDates(
+        widget.selectedDate,
+        _visibleDays,
+      );
     }
-    return WeekCalendarView.weekDays(widget.selectedDate);
+    final start = calendarDayKey(_wideSpanStart);
+    return List.generate(
+      3,
+      (index) => calendarDayKey(start.add(Duration(days: index))),
+    );
+  }
+
+  void _syncWideSpan({required bool fromGrid}) {
+    if (_visibleDays != 3) {
+      _wideSpanStart = calendarDayKey(widget.selectedDate);
+      return;
+    }
+    final inSpan = _wideWeekDates().any(
+      (date) => isSameCalendarDay(date, widget.selectedDate),
+    );
+    if (fromGrid && inSpan) return;
+    _wideSpanStart = calendarDayKey(widget.selectedDate);
   }
 
   int _selectedDateIndex([List<DateTime>? displayDates]) {
@@ -42,23 +64,44 @@ extension _WeekCarouselSync on _WeekCalendarViewState {
 
     final scrollController = _carouselPrimaryController();
     if (scrollController == null || _columnWidth <= 0) return false;
+    return _camera.isDateVisible(
+      date: todayKey,
+      offset: scrollController.offset,
+      viewportWidth: scrollController.position.viewportDimension,
+    );
+  }
 
-    final lane = weekCarouselLaneIndexForDate(displayDates, todayKey);
-    final columnLeft = lane * _columnWidth - scrollController.offset;
-    final columnRight = columnLeft + _columnWidth;
-    final viewportWidth = scrollController.position.viewportDimension;
-
-    return columnRight > 1 && columnLeft < viewportWidth - 1;
+  DateTime _weekViewportStart(List<DateTime> displayDates) {
+    if (displayDates.isEmpty) {
+      return calendarDayKey(widget.selectedDate);
+    }
+    if (!_carousel || _columnWidth <= 0) {
+      return calendarDayKey(displayDates.first);
+    }
+    final primary = _carouselPrimaryController();
+    if (primary == null) {
+      return calendarDayKey(widget.selectedDate);
+    }
+    final start = weekCarouselViewportStartIndex(
+      offset: primary.offset,
+      columnWidth: _columnWidth,
+      dayCount: displayDates.length,
+      visibleDays: _visibleDays,
+    );
+    final index = start.clamp(0, displayDates.length - 1);
+    return calendarDayKey(displayDates[index]);
   }
 
   void _updateTodayChipVisibility(List<DateTime> displayDates) {
     if (!mounted) return;
-    final shouldShow = !_isTodayVisibleInWeek(displayDates);
-    if (shouldShow == _showTodayChip) return;
-    _showTodayChip = shouldShow;
+    _showTodayChip = !_isTodayVisibleInWeek(displayDates);
     publishCalendarToolbarViewState(
       ref,
-      CalendarToolbarViewState(showToday: _showTodayChip),
+      CalendarToolbarViewState(
+        showToday: _showTodayChip,
+        weekViewportStart: _weekViewportStart(displayDates),
+        weekVisibleDays: _visibleDays,
+      ),
     );
   }
 
@@ -67,100 +110,102 @@ extension _WeekCarouselSync on _WeekCalendarViewState {
     _updateTodayChipVisibility(_displayDatesForSelected());
   }
 
-  // --- Планирование прокрутки ---
-
-  void _scheduleCarouselScroll({
-    required VoidCallback action,
-    int layoutSettleFrames = 0,
-    bool requiresCarousel = true,
-    void Function()? onSkip,
-  }) {
+  /// Cancel any pending post-frame / animateTo, then run when the camera is ready.
+  void _runCameraPipeline({required bool animate, int settleFrames = 0}) {
+    final job = ++_cameraJob;
     void attempt([int tries = 0]) {
-      if (!mounted) return;
-
-      if (tries < layoutSettleFrames) {
+      if (!mounted || job != _cameraJob) return;
+      if (tries < settleFrames) {
         WidgetsBinding.instance.addPostFrameCallback((_) => attempt(tries + 1));
         return;
       }
-
-      if (requiresCarousel && !_carousel) {
-        onSkip?.call();
+      if (!_carousel) {
+        _session.consumeReveal();
+        _updateTodayChipFromScroll();
         return;
       }
-
-      if (_carousel && (_columnWidth <= 0 || !_isCarouselScrollReady())) {
-        if (tries < layoutSettleFrames + 32) {
+      if (!_isCarouselScrollReady()) {
+        if (tries < settleFrames + 32) {
           WidgetsBinding.instance.addPostFrameCallback(
             (_) => attempt(tries + 1),
           );
         }
         return;
       }
-
-      action();
+      _applyCameraPipeline(animate: animate);
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) => attempt());
   }
 
-  void _scheduleScrollToToday({int layoutSettleFrames = 0}) {
-    _scheduleCarouselScroll(
-      layoutSettleFrames: layoutSettleFrames,
-      onSkip: _updateTodayChipFromScroll,
-      action: () => _scrollToToday(_displayDatesForSelected(), animate: false),
-    );
-  }
+  void _applyCameraPipeline({required bool animate}) {
+    final resizing = _carouselViewportKey.currentState?.resizeActive == true;
+    if (resizing) return;
 
-  void _scheduleCenterSelected({
-    required bool animate,
-    Duration? duration,
-    bool lockWhileAnimating = false,
-    int layoutSettleFrames = 0,
-  }) {
-    _scheduleCarouselScroll(
-      layoutSettleFrames: layoutSettleFrames,
-      onSkip: () => _needsCenterOnSelected = false,
-      action: () {
-        _centerSelected(
-          animate: animate,
-          duration: duration,
-          lockWhileAnimating: lockWhileAnimating,
+    final pendingLeft = _session.pendingLeftIndex;
+    if (pendingLeft != null) {
+      _session.consumePendingLeftIndex();
+      _session.consumeReveal();
+      if (animate) {
+        _scrollCarouselToOffset(
+          _camera.offsetForLeftIndex(pendingLeft),
+          animate: true,
+          onComplete: () {
+            _dropSlotIfOffCamera();
+            _updateTodayChipFromScroll();
+          },
         );
-        _needsCenterOnSelected = false;
-      },
-    );
-  }
-
-  void _scrollToToday(List<DateTime> displayDates, {bool animate = true}) {
-    if (!_carousel) {
-      _updateTodayChipFromScroll();
+      } else {
+        _jumpCameraToLeftIndex(pendingLeft);
+        _dropSlotIfOffCamera();
+        _updateTodayChipFromScroll();
+      }
       return;
     }
 
-    final todayKey = calendarDayKey(DateTime.now());
-    final todayIndex = displayDates.indexWhere(
-      (date) => isSameCalendarDay(date, todayKey),
-    );
-    if (todayIndex < 0) return;
+    if (_session.canApplyReveal) {
+      final date = _session.revealDate();
+      _session.consumeReveal();
+      if (date != null) {
+        _centerOnDayIndex(_session.dayIndexOf(date), animate: animate);
+        _dropSlotIfOffCamera();
+        return;
+      }
+    } else {
+      _session.consumeReveal();
+    }
 
-    _centerOnDayIndex(todayIndex, animate: animate);
+    _dropSlotIfOffCamera();
+    _updateTodayChipFromScroll();
   }
 
-  // --- Позиционирование ---
-
-  double _scrollOffsetForDayIndex(int dayIndex) {
-    return weekCarouselScrollOffsetForDayIndex(
-      dayIndex: dayIndex,
-      columnWidth: _columnWidth,
-    );
+  int _currentCameraLeftIndex() {
+    if (!_carousel || _columnWidth <= 0) return 0;
+    final primary = _carouselPrimaryController();
+    if (primary == null) return _selectedDateIndex();
+    return _camera.leftIndexForOffset(primary.offset);
   }
 
-  void _centerOnDayIndex(
-    int dayIndex, {
-    required bool animate,
-    Duration? duration,
-    bool lockWhileAnimating = false,
-  }) {
+  void _jumpCameraToLeftIndex(int leftIndex) {
+    if (!_carousel || _columnWidth <= 0) return;
+    final primary = _carouselPrimaryController();
+    if (primary == null ||
+        !primary.hasClients ||
+        !primary.position.haveDimensions) {
+      return;
+    }
+    final target = _camera
+        .offsetForLeftIndex(leftIndex)
+        .clamp(
+          primary.position.minScrollExtent,
+          primary.position.maxScrollExtent,
+        )
+        .toDouble();
+    if ((primary.offset - target).abs() < 0.5) return;
+    primary.jumpTo(target);
+  }
+
+  void _centerOnDayIndex(int dayIndex, {required bool animate}) {
     if (!_carousel || _columnWidth <= 0) return;
 
     final primary = _carouselPrimaryController();
@@ -171,9 +216,8 @@ extension _WeekCarouselSync on _WeekCalendarViewState {
     }
 
     final pos = primary.position;
-    final target = snapWeekCarouselOffset(
-      offset: _scrollOffsetForDayIndex(dayIndex),
-      columnWidth: _columnWidth,
+    final target = _camera.snapOffset(
+      offset: _camera.offsetToRevealDayIndex(dayIndex),
       minExtent: pos.minScrollExtent,
       maxExtent: pos.maxScrollExtent,
     );
@@ -181,17 +225,18 @@ extension _WeekCarouselSync on _WeekCalendarViewState {
     _scrollCarouselToOffset(
       target,
       animate: animate,
-      duration: duration,
-      lockWhileAnimating: lockWhileAnimating,
       onComplete: _updateTodayChipFromScroll,
     );
+  }
+
+  void _interruptCarouselProgrammaticScroll() {
+    _cameraJob++;
+    _cameraBusy = false;
   }
 
   void _scrollCarouselToOffset(
     double target, {
     required bool animate,
-    Duration? duration,
-    bool lockWhileAnimating = false,
     void Function()? onComplete,
   }) {
     final controller = _carouselPrimaryController();
@@ -206,75 +251,61 @@ extension _WeekCarouselSync on _WeekCalendarViewState {
       controller.position.maxScrollExtent,
     );
 
+    final job = ++_cameraJob;
+
     void finish() {
-      if (!mounted) return;
-      _carouselBusy = false;
-      if (_carouselScrollLocked) {
-        _rebuild(() => _carouselScrollLocked = false);
-      }
+      if (!mounted || job != _cameraJob) return;
+      _cameraBusy = false;
+      _rebuild(() {});
       onComplete?.call();
     }
 
     final distance = (controller.offset - clamped).abs();
     if (distance < 1) {
+      if (_cameraBusy) {
+        controller.jumpTo(clamped);
+      }
+      _cameraBusy = false;
       finish();
       return;
     }
 
-    _carouselBusy = true;
-    if (lockWhileAnimating && !_carouselScrollLocked) {
-      _rebuild(() => _carouselScrollLocked = true);
-    }
-
+    _cameraBusy = true;
     if (!animate) {
       controller.jumpTo(clamped);
       finish();
       return;
     }
 
-    controller
-        .animateTo(
-          clamped,
-          duration:
-              duration ??
-              weekCarouselAttractDuration(
-                distance: distance,
-                columnWidth: _columnWidth,
-              ),
-          curve: AlmanacCurves.snap,
-        )
-        .whenComplete(finish);
+    unawaited(
+      controller
+          .animateTo(
+            clamped,
+            duration: weekCarouselAttractDuration(
+              distance: distance,
+              columnWidth: _columnWidth,
+            ),
+            curve: AlmanacCurves.snap,
+          )
+          .whenComplete(finish),
+    );
   }
 
-  bool _isAtScrollOffsetForDay(int dayIndex) {
+  bool _isSelectedDateLeftAligned() {
+    if (!_carousel || _columnWidth <= 0) return false;
     final primary = _carouselPrimaryController();
     if (primary == null ||
         !primary.hasClients ||
         !primary.position.haveDimensions) {
       return false;
     }
-
-    final target = _scrollOffsetForDayIndex(dayIndex);
-    return (primary.offset - target).abs() < _scrollEpsilon;
-  }
-
-  bool _isSelectedDateAlreadyCentered() {
-    if (!_carousel || _columnWidth <= 0) return false;
-    return _isAtScrollOffsetForDay(_selectedDateIndex());
-  }
-
-  void _centerSelected({
-    required bool animate,
-    Duration? duration,
-    bool lockWhileAnimating = false,
-  }) {
-    if (!_carousel || _columnWidth <= 0) return;
-    _centerOnDayIndex(
-      _selectedDateIndex(),
-      animate: animate,
-      duration: duration,
-      lockWhileAnimating: lockWhileAnimating,
-    );
+    final target = _camera
+        .offsetToRevealDayIndex(_selectedDateIndex())
+        .clamp(
+          primary.position.minScrollExtent,
+          primary.position.maxScrollExtent,
+        );
+    return (primary.offset - target).abs() < 1.5;
   }
 
   WeekDropTarget? _resolveMoveTarget(Offset globalPosition) {
@@ -291,116 +322,135 @@ extension _WeekCarouselSync on _WeekCalendarViewState {
     if (primary == null || !primary.position.haveDimensions) return;
 
     final pos = primary.position;
-    final target = snapWeekCarouselOffset(
+    final target = _camera.snapOffset(
       offset: pos.pixels,
-      columnWidth: _columnWidth,
       minExtent: pos.minScrollExtent,
       maxExtent: pos.maxScrollExtent,
     );
     if ((pos.pixels - target).abs() < 0.5) {
-      _syncSelectedDateFromScrollOffset(target);
       _updateTodayChipFromScroll();
+      _rebuild(() {});
       return;
     }
 
     _scrollCarouselToOffset(
       target,
       animate: animate,
-      onComplete: () {
-        _syncSelectedDateFromScrollOffset(target);
-        _updateTodayChipFromScroll();
-      },
+      onComplete: _updateTodayChipFromScroll,
     );
-  }
-
-  // --- Синхронизация выбранной даты ---
-
-  void _syncSelectedDateFromScrollOffset(double offset) {
-    if (!_carousel || _columnWidth <= 0 || _carouselBusy) return;
-
-    final displayDates = _displayDatesForSelected();
-    final index = weekCarouselDayIndexForScrollOffset(
-      offset: offset,
-      columnWidth: _columnWidth,
-      dayCount: displayDates.length,
-    );
-    _selectCarouselDay(displayDates[index]);
-  }
-
-  void _selectCarouselDay(DateTime date) {
-    final callback = widget.onSelectedDateInWeekChanged;
-    if (callback == null) return;
-    if (isSameCalendarDay(date, widget.selectedDate)) return;
-    _selectionFromCarouselScroll = true;
-    callback(date);
   }
 
   bool _isDateVisibleInViewport(DateTime date) {
-    if (!_carousel || _columnWidth <= 0) return false;
+    if (!_carousel) {
+      return _wideWeekDates().any((day) => isSameCalendarDay(day, date));
+    }
+    if (_columnWidth <= 0) return false;
     final primary = _carouselPrimaryController();
     if (primary == null ||
         !primary.hasClients ||
         !primary.position.haveDimensions) {
       return false;
     }
-
-    final dates = _displayDatesForSelected();
-    final lane = weekCarouselLaneIndexForDate(dates, date);
-    final columnLeft = lane * _columnWidth - primary.offset;
-    final columnRight = columnLeft + _columnWidth;
-    final viewportWidth = primary.position.viewportDimension;
-    return columnRight > 1 && columnLeft < viewportWidth - 1;
+    return _camera.isDateVisible(
+      date: date,
+      offset: primary.offset,
+      viewportWidth: primary.position.viewportDimension,
+    );
   }
 
   void _shiftCarouselWindowIfNeeded() {
     if (!_carousel) return;
-    if (!weekCarouselWindowNeedsShift(
-      windowStart: _resolvedCarouselWindowStart,
-      selectedDate: widget.selectedDate,
-    )) {
-      return;
-    }
+    if (_isDateVisibleInViewport(widget.selectedDate)) return;
+    final shift = _camera.shiftToContain(widget.selectedDate);
+    if (shift == null) return;
 
-    final oldStart = _resolvedCarouselWindowStart;
-    final newStart = weekCarouselWindowStartFor(widget.selectedDate);
-    if (isSameCalendarDay(oldStart, newStart)) return;
-
-    final deltaDays = newStart.difference(oldStart).inDays;
-    _carouselWindowStart = newStart;
+    _session.applyWindow(shift.camera);
 
     final primary = _carouselPrimaryController();
     if (primary != null &&
         primary.hasClients &&
         primary.position.haveDimensions &&
         _columnWidth > 0) {
-      primary.position.correctBy(-deltaDays * _columnWidth);
+      primary.position.correctBy(shift.correctBy);
+    }
+  }
+
+  void _shiftWideWeek(bool next) {
+    if (!mounted) return;
+    final date = calendarDayKey(
+      widget.selectedDate.add(Duration(days: next ? 7 : -7)),
+    );
+    final callback =
+        widget.onSelectedDateInWeekChanged ?? widget.onDateSelected;
+    callback(date);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _wideGridKey.currentState?.resumeMoveAutoscroll();
+    });
+  }
+
+  void _extendCarouselWindow(bool next) {
+    if (!_carousel || !mounted) return;
+    final extended = _camera.extend(next: next);
+    _rebuild(() {
+      _session.applyWindow(extended.camera);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (extended.prependDays > 0) {
+        final primary = _carouselPrimaryController();
+        if (primary != null &&
+            primary.hasClients &&
+            primary.position.haveDimensions &&
+            _columnWidth > 0) {
+          primary.position.correctBy(extended.correctBy);
+        }
+      }
+      _carouselViewportKey.currentState?.resumeMoveAutoscroll();
+    });
+  }
+
+  void _onCarouselUserPanStart() {
+    _session.onUserSwipeStart();
+    _dayHighlight.value = _session.highlight;
+    _disarmWeekEvent();
+  }
+
+  void _dropSlotIfOffCamera() {
+    final primary = _carouselPrimaryController();
+    if (primary == null || !primary.position.haveDimensions) return;
+    _session.onSlotChanged(_effectiveSlot);
+    final next = _session.slotAfterCamera(
+      offset: primary.offset,
+      viewportWidth: primary.position.viewportDimension,
+    );
+    if (next == null && _effectiveSlot != null) {
+      _setSlot(null);
     }
   }
 
   bool _handleCarouselScrollNotification(ScrollNotification notification) {
-    if (!_carousel || _carouselBusy || _weekDragActive) return false;
+    if (!_carousel || _weekDragActive) return false;
     if (notification.metrics.axis != Axis.horizontal) return false;
 
-    if (notification is ScrollEndNotification) {
-      // Палец ушёл — ballistic-пружина ещё может ехать. Не пересобираем дерево
-      // на каждом промежуточном кадре: это рвёт 90/120 Hz.
-      if (notification.dragDetails != null) {
-        final pixels = notification.metrics.pixels;
-        final snapped = snapWeekCarouselOffset(
-          offset: pixels,
-          columnWidth: _columnWidth,
-          minExtent: notification.metrics.minScrollExtent,
-          maxExtent: notification.metrics.maxScrollExtent,
-        );
-        if ((pixels - snapped).abs() < 0.5) {
-          _syncSelectedDateFromScrollOffset(pixels);
-          _updateTodayChipFromScroll();
-        }
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      if (_carouselViewportKey.currentState?.resizeActive == true) {
         return false;
       }
+      if (_cameraBusy) {
+        _interruptCarouselProgrammaticScroll();
+      }
+      _onCarouselUserPanStart();
+      return false;
+    }
 
-      _syncSelectedDateFromScrollOffset(notification.metrics.pixels);
-      _updateTodayChipFromScroll();
+    if (notification is ScrollUpdateNotification ||
+        notification is ScrollEndNotification) {
+      _dropSlotIfOffCamera();
+      if (!_cameraBusy) {
+        _updateTodayChipFromScroll();
+      }
     }
 
     return false;

@@ -18,6 +18,7 @@ class _ScheduleFormResult {
     this.standardHoursPerShift = 8,
     this.overtimeMultiplier = 1.5,
     this.breakMinutes = 0,
+    this.extraIntervals = const [],
     this.bonusPercent,
     this.bonusAmount,
     this.vatPercent,
@@ -39,16 +40,25 @@ class _ScheduleFormResult {
   final double standardHoursPerShift;
   final double overtimeMultiplier;
   final int breakMinutes;
+  final List<EventTimeInterval> extraIntervals;
   final double? bonusPercent;
   final double? bonusAmount;
   final double? vatPercent;
 }
 
 class _ScheduleFormDialog extends StatefulWidget {
-  const _ScheduleFormDialog({this.existing, required this.onPersist});
+  const _ScheduleFormDialog({
+    super.key,
+    this.existing,
+    required this.onPersist,
+    this.embedded = false,
+    this.onClose,
+  });
 
   final CyclicWorkSchedule? existing;
   final Future<void> Function(_ScheduleFormResult result) onPersist;
+  final bool embedded;
+  final VoidCallback? onClose;
 
   @override
   State<_ScheduleFormDialog> createState() => _ScheduleFormDialogState();
@@ -58,6 +68,7 @@ class _ScheduleFormDialogState extends State<_ScheduleFormDialog> {
   late final TextEditingController _titleController;
   late final TextEditingController _startController;
   late final TextEditingController _endController;
+  late final List<ExtraTimeWindowControllers> _extraWindows;
   late final TextEditingController _customWorkController;
   late final TextEditingController _customRestController;
   late final TextEditingController _hourlyRateController;
@@ -76,10 +87,11 @@ class _ScheduleFormDialogState extends State<_ScheduleFormDialog> {
   String? _error;
   bool _isSaving = false;
   var _defaultTitleApplied = false;
+  late bool _showMoreOptions;
+
+  static const _gap = AlmanacSpacing.xs;
 
   static const _defaultBreakMinutes = 60;
-
-  bool get _isEditing => widget.existing != null;
 
   @override
   void didChangeDependencies() {
@@ -99,6 +111,14 @@ class _ScheduleFormDialogState extends State<_ScheduleFormDialog> {
     _titleController = TextEditingController(text: existing?.title ?? '');
     _startController = TextEditingController(text: existing?.startTime ?? '');
     _endController = TextEditingController(text: existing?.endTime ?? '');
+    _extraWindows = [
+      for (final window
+          in existing?.extraIntervals ?? const <EventTimeInterval>[])
+        ExtraTimeWindowControllers(
+          start: window.startTime,
+          end: window.endTime,
+        ),
+    ];
     _customWorkController = TextEditingController(
       text: '${existing?.workDays ?? 2}',
     );
@@ -136,6 +156,14 @@ class _ScheduleFormDialogState extends State<_ScheduleFormDialog> {
     _cycleStartDate = existing?.cycleStartDate ?? DateTime.now();
     _selectedColor = Color(existing?.colorValue ?? Colors.teal.toARGB32());
     _payMode = existing?.payMode ?? PayRateMode.hourly;
+    _showMoreOptions =
+        existing != null &&
+        (existing.hourlyRate != null ||
+            existing.dailyRate != null ||
+            existing.monthlyRate != null ||
+            existing.bonusPercent != null ||
+            existing.bonusAmount != null ||
+            existing.vatPercent != null);
   }
 
   @override
@@ -143,6 +171,9 @@ class _ScheduleFormDialogState extends State<_ScheduleFormDialog> {
     _titleController.dispose();
     _startController.dispose();
     _endController.dispose();
+    for (final extra in _extraWindows) {
+      extra.dispose();
+    }
     _customWorkController.dispose();
     _customRestController.dispose();
     _hourlyRateController.dispose();
@@ -173,7 +204,7 @@ class _ScheduleFormDialogState extends State<_ScheduleFormDialog> {
   }
 
   Future<void> _pickStartDate() async {
-    final picked = await showDatePicker(
+    final picked = await showAlmanacDatePicker(
       context: context,
       initialDate: _cycleStartDate,
       firstDate: DateTime(2020),
@@ -185,232 +216,218 @@ class _ScheduleFormDialogState extends State<_ScheduleFormDialog> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final dateLabel = DateFormat('dd.MM.yyyy').format(_cycleStartDate);
-
+  Widget _formFields(AppLocalizations l10n) {
+    final muted = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    const decimalKeyboard = TextInputType.numberWithOptions(decimal: true);
+    final fields = <Widget>[
+      EventFormTextField(
+        controller: _titleController,
+        labelText: l10n.title,
+        hintText: l10n.addEntryTitleHint,
+        autofocus: widget.existing == null,
+      ),
+      EventFormDateTimeRow(
+        dateLabel: l10n.cycleStartDateLabel,
+        date: _cycleStartDate,
+        onDateTap: _pickStartDate,
+      ),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: EventFormTextField(
+              controller: _customWorkController,
+              labelText: l10n.workDaysLabel,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          const SizedBox(width: AlmanacSpacing.xs),
+          Expanded(
+            child: EventFormTextField(
+              controller: _customRestController,
+              labelText: l10n.restDaysLabel,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+        ],
+      ),
+      Text(l10n.cycleSummary(_workDays, _restDays), style: muted),
+      if (_shiftHolidayCount > 0)
+        Text(
+          l10n.shiftHolidayWarning(_shiftHolidayCount),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ),
+      AlmanacTimeRangeFields(
+        startController: _startController,
+        endController: _endController,
+        startLabel: l10n.shiftStartLabel,
+        endLabel: l10n.shiftEndLabel,
+      ),
+      ExtraTimeWindowsEditor(
+        extras: _extraWindows,
+        onAdd: () =>
+            setState(() => _extraWindows.add(ExtraTimeWindowControllers())),
+        onRemove: (index) => setState(() {
+          _extraWindows.removeAt(index).dispose();
+        }),
+        startLabel: l10n.shiftStartLabel,
+        endLabel: l10n.shiftEndLabel,
+      ),
+      EventFormTextField(
+        controller: _breakMinutesController,
+        labelText: l10n.breakMinutesLabel,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      ),
+      EventColorSection(
+        compact: true,
+        color: _selectedColor,
+        onChanged: (color) => setState(() => _selectedColor = color),
+      ),
+      EventMoreOptionsButton(
+        expanded: _showMoreOptions,
+        onPressed: () => setState(() => _showMoreOptions = !_showMoreOptions),
+      ),
+      if (_showMoreOptions) ..._payFields(l10n, muted, decimalKeyboard),
+      if (_error != null)
+        Text(
+          _error!,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+    ];
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextField(
-          controller: _titleController,
-          decoration: InputDecoration(labelText: l10n.title),
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        OutlinedButton.icon(
-          onPressed: _pickStartDate,
-          icon: const Icon(Icons.event),
-          label: Text(l10n.cycleStartDate(dateLabel)),
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _customWorkController,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: InputDecoration(labelText: l10n.workDaysLabel),
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Text('/'),
-            ),
-            Expanded(
-              child: TextField(
-                controller: _customRestController,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: InputDecoration(labelText: l10n.restDaysLabel),
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          l10n.cycleSummary(_workDays, _restDays),
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        if (_shiftHolidayCount > 0) ...[
-          const SizedBox(height: 8),
-          Text(
-            l10n.shiftHolidayWarning(_shiftHolidayCount),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.error,
-            ),
-          ),
+        for (var i = 0; i < fields.length; i++) ...[
+          if (i > 0) const SizedBox(height: _gap),
+          fields[i],
         ],
-        const SizedBox(height: AlmanacSpacing.sm),
-        AlmanacTimeRangeFields(
-          startController: _startController,
-          endController: _endController,
-          startLabel: l10n.shiftStartLabel,
-          endLabel: l10n.shiftEndLabel,
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        TextField(
-          controller: _breakMinutesController,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: InputDecoration(labelText: l10n.breakMinutesLabel),
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        Text(
-          l10n.paySection,
-          style: Theme.of(
-            context,
-          ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: AlmanacSpacing.xs),
-        DropdownButtonFormField<PayRateMode>(
-          initialValue: _payMode,
-          decoration: InputDecoration(labelText: l10n.payRateType),
-          items: PayRateMode.values
-              .map(
-                (mode) => DropdownMenuItem(
-                  value: mode,
-                  child: Text(l10n.payRateLabel(mode)),
-                ),
-              )
-              .toList(),
-          onChanged: (value) {
-            if (value == null) return;
-            setState(() => _payMode = value);
-          },
-        ),
-        const SizedBox(height: AlmanacSpacing.xs),
-        if (_payMode == PayRateMode.hourly)
-          TextField(
-            controller: _hourlyRateController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(labelText: l10n.hourlyRateLabel),
-          ),
-        if (_payMode == PayRateMode.daily) ...[
-          TextField(
-            controller: _dailyRateController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(labelText: l10n.dailyRateLabel),
-          ),
-          TextField(
-            controller: _hourlyRateController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: l10n.overtimeHourlyRateLabel,
-            ),
-          ),
-        ],
-        if (_payMode == PayRateMode.monthly)
-          TextField(
-            controller: _monthlyRateController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(labelText: l10n.monthlyRateLabel),
-          ),
-        const SizedBox(height: AlmanacSpacing.xs),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _standardHoursController,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(labelText: l10n.standardHoursLabel),
-              ),
-            ),
-            const SizedBox(width: AlmanacSpacing.xs),
-            Expanded(
-              child: TextField(
-                controller: _overtimeMultiplierController,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: l10n.overtimeMultiplierLabel,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AlmanacSpacing.xs),
-        Text(
-          l10n.overtimeMultiplierHint,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        Text(
-          l10n.payExtrasSection,
-          style: Theme.of(
-            context,
-          ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: AlmanacSpacing.xs),
-        TextField(
-          controller: _bonusAmountController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: l10n.bonusAmountLabel,
-            helperText: l10n.bonusAmountHint,
-            helperMaxLines: 2,
-          ),
-        ),
-        const SizedBox(height: AlmanacSpacing.xs),
-        TextField(
-          controller: _bonusPercentController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: l10n.bonusPercentLabel,
-            helperText: l10n.bonusPercentHint,
-            helperMaxLines: 2,
-          ),
-        ),
-        const SizedBox(height: AlmanacSpacing.xs),
-        TextField(
-          controller: _vatPercentController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: l10n.vatPercentLabel,
-            helperText: l10n.vatPercentHint,
-            helperMaxLines: 2,
-          ),
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        Text(l10n.color, style: Theme.of(context).textTheme.bodyMedium),
-        const SizedBox(height: AlmanacSpacing.xs),
-        AlmanacMiniColorPicker(
-          color: _selectedColor,
-          onChanged: (color) => setState(() => _selectedColor = color),
-        ),
-        const SizedBox(height: AlmanacSpacing.md),
-        if (_error != null) ...[
-          Text(
-            _error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-          const SizedBox(height: AlmanacSpacing.sm),
-        ],
-        AlmanacDialogActions(
-          children: [
-            TextButton(
-              onPressed: _isSaving ? null : () => Navigator.pop(context),
-              child: Text(l10n.cancel),
-            ),
-            AlmanacAsyncFilledButton(
-              label: _isEditing ? l10n.save : l10n.add,
-              isLoading: _isSaving,
-              onPressed: _submit,
-            ),
-          ],
-        ),
       ],
     );
   }
+
+  List<Widget> _payFields(
+    AppLocalizations l10n,
+    TextStyle? muted,
+    TextInputType decimalKeyboard,
+  ) {
+    return [
+      EventFormDropdownField<PayRateMode>(
+        value: _payMode,
+        labelText: l10n.payRateType,
+        items: [
+          for (final mode in PayRateMode.values)
+            DropdownMenuItem(value: mode, child: Text(l10n.payRateLabel(mode))),
+        ],
+        onChanged: (value) {
+          if (value == null) return;
+          setState(() => _payMode = value);
+        },
+      ),
+      if (_payMode == PayRateMode.hourly)
+        EventFormTextField(
+          controller: _hourlyRateController,
+          labelText: l10n.hourlyRateLabel,
+          keyboardType: decimalKeyboard,
+        ),
+      if (_payMode == PayRateMode.daily) ...[
+        EventFormTextField(
+          controller: _dailyRateController,
+          labelText: l10n.dailyRateLabel,
+          keyboardType: decimalKeyboard,
+        ),
+        EventFormTextField(
+          controller: _hourlyRateController,
+          labelText: l10n.overtimeHourlyRateLabel,
+          keyboardType: decimalKeyboard,
+        ),
+      ],
+      if (_payMode == PayRateMode.monthly)
+        EventFormTextField(
+          controller: _monthlyRateController,
+          labelText: l10n.monthlyRateLabel,
+          keyboardType: decimalKeyboard,
+        ),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: EventFormTextField(
+              controller: _standardHoursController,
+              labelText: l10n.standardHoursLabel,
+              keyboardType: decimalKeyboard,
+            ),
+          ),
+          const SizedBox(width: AlmanacSpacing.xs),
+          Expanded(
+            child: EventFormTextField(
+              controller: _overtimeMultiplierController,
+              labelText: l10n.overtimeMultiplierLabel,
+              keyboardType: decimalKeyboard,
+            ),
+          ),
+        ],
+      ),
+      Text(l10n.overtimeMultiplierHint, style: muted),
+      EventFormTextField(
+        controller: _bonusAmountController,
+        labelText: l10n.bonusAmountLabel,
+        helperText: l10n.bonusAmountHint,
+        helperMaxLines: 2,
+        keyboardType: decimalKeyboard,
+      ),
+      EventFormTextField(
+        controller: _bonusPercentController,
+        labelText: l10n.bonusPercentLabel,
+        helperText: l10n.bonusPercentHint,
+        helperMaxLines: 2,
+        keyboardType: decimalKeyboard,
+      ),
+      EventFormTextField(
+        controller: _vatPercentController,
+        labelText: l10n.vatPercentLabel,
+        helperText: l10n.vatPercentHint,
+        helperMaxLines: 2,
+        keyboardType: decimalKeyboard,
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final panel = AlmanacFormPanel(
+      body: _formFields(l10n),
+      actions: widget.embedded
+          ? null
+          : KeyedSubtree(
+              key: WorkScheduleSheet.formDoneButtonKey,
+              child: AlmanacDoneButton(onPressed: _submit),
+            ),
+    );
+    if (!widget.embedded) return panel;
+    return AlmanacSheetFormHost(
+      padding: const EdgeInsets.fromLTRB(
+        AlmanacSpacing.sm,
+        AlmanacSpacing.sm,
+        AlmanacSpacing.sm,
+        AlmanacSpacing.md,
+      ),
+      onScrollNotification: (_) => false,
+      child: panel,
+    );
+  }
+
+  Future<void> submit() => _submit();
 
   Future<void> _submit() async {
     if (_isSaving) return;
@@ -440,6 +457,7 @@ class _ScheduleFormDialogState extends State<_ScheduleFormDialog> {
       restDays: _restDays,
       startTime: formatAlmanacTime(start),
       endTime: formatAlmanacTime(end),
+      extraIntervals: extraIntervalsFromControllers(_extraWindows),
       color: _selectedColor,
       payMode: _payMode,
       hourlyRate: double.tryParse(
@@ -479,7 +497,12 @@ class _ScheduleFormDialogState extends State<_ScheduleFormDialog> {
 
     try {
       await widget.onPersist(result);
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      if (widget.embedded) {
+        widget.onClose?.call();
+      } else {
+        Navigator.pop(context);
+      }
     } catch (error) {
       if (mounted) {
         setState(() {

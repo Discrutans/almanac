@@ -10,27 +10,58 @@ class _SettingsGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: AlmanacSpacing.sm),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(
-              left: AlmanacSpacing.xxs,
-              bottom: AlmanacSpacing.xs,
-            ),
-            child: Text(
-              title.toUpperCase(),
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: context.almanacColors.muted,
-                letterSpacing: 0.8,
+      child: RepaintBoundary(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (title.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: AlmanacSpacing.xxs,
+                  bottom: AlmanacSpacing.xs,
+                ),
+                child: Text(
+                  title,
+                  style: AlmanacSettingsType.sectionTitle(context),
+                ),
               ),
-            ),
-          ),
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(height: AlmanacSpacing.xs),
-            children[i],
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) const SizedBox(height: AlmanacSpacing.xs),
+              children[i],
+            ],
           ],
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GithubProfileTile extends StatelessWidget {
+  const _GithubProfileTile();
+
+  static final _profileUri = Uri.parse('https://github.com/Discrutans');
+
+  Future<void> _open(BuildContext context) async {
+    final l10n = AppLocalizations.of(context);
+    final opened = await AlmanacOpenUrl.open(_profileUri);
+    if (opened || !context.mounted) return;
+    await Clipboard.setData(ClipboardData(text: _profileUri.toString()));
+    if (!context.mounted) return;
+    AlmanacFeedback.showInfo(context, l10n.githubProfileCopied);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return AlmanacCard(
+      elevated: false,
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.code_outlined),
+        title: Text(l10n.githubProfileName),
+        subtitle: Text(l10n.githubProfileHint),
+        trailing: const Icon(Icons.open_in_new_rounded),
+        onTap: () => unawaited(_open(context)),
       ),
     );
   }
@@ -88,43 +119,51 @@ class _CalendarDataSection extends ConsumerWidget {
     }
   }
 
+  Future<void> _deleteCloudAccount(BuildContext context, WidgetRef ref) async {
+    final l10n = AppLocalizations.of(context);
+    final cloud = ref.read(spaceCloudProvider);
+    if (cloud.currentUserId == null) {
+      AlmanacFeedback.showError(context, l10n.cloudAccountDeleteUnavailable);
+      return;
+    }
+    final confirmed = await showAlmanacConfirm(
+      context: context,
+      title: l10n.cloudAccountDeleteTitle,
+      message: l10n.cloudAccountDeleteConfirm,
+      cancelLabel: l10n.cancel,
+      confirmLabel: l10n.cloudAccountDeleteTitle,
+      destructive: true,
+    );
+    if (confirmed != true || !context.mounted) return;
+    final spaceIds = [
+      for (final profile in ref.read(contextProfilesProvider).profiles)
+        if (profile.kind != ProfileKind.personal) profile.id,
+    ];
+    try {
+      await cloud.deleteCloudAccount(spaceIds: spaceIds);
+      await ref.read(entitlementControllerProvider).refreshFromCloud();
+      bumpFirebaseCloud(ref);
+      if (!context.mounted) return;
+      AlmanacFeedback.showSuccess(context, l10n.cloudAccountDeleteDone);
+    } catch (_) {
+      if (!context.mounted) return;
+      AlmanacFeedback.showError(context, l10n.cloudAccountDeleteFailed);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final muted = Theme.of(context).textTheme.bodySmall?.copyWith(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-    );
+    ref.watch(firebaseCloudRevisionProvider);
+    final cloudReady = isRemoteSpaceCloudReady();
 
     return AlmanacCard(
+      elevated: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (kDebugMode) ...[
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(top: AlmanacSpacing.xs),
-              title: Text(
-                l10n.testCalendarFillTitle,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              subtitle: Text(l10n.testCalendarFillHint, style: muted),
-              children: [
-                Text(
-                  l10n.testCalendarFillCatalogLabel,
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-                const SizedBox(height: AlmanacSpacing.xs),
-                const TestCalendarFillCatalogList(),
-                const SizedBox(height: AlmanacSpacing.sm),
-                OutlinedButton.icon(
-                  onPressed: () => _fillCalendar(context, ref),
-                  icon: const Icon(Icons.science_outlined),
-                  label: Text(l10n.testCalendarFillTitle),
-                ),
-                const SizedBox(height: AlmanacSpacing.sm),
-                const _TestProfileInterfaceButton(),
-              ],
-            ),
+            _TestFillExpansion(onFill: () => _fillCalendar(context, ref)),
             const SizedBox(height: AlmanacSpacing.sm),
             const Divider(height: 1),
             const SizedBox(height: AlmanacSpacing.sm),
@@ -137,8 +176,68 @@ class _CalendarDataSection extends ConsumerWidget {
             ),
             label: Text(l10n.clearCalendarTitle),
           ),
+          if (cloudReady) ...[
+            const SizedBox(height: AlmanacSpacing.sm),
+            OutlinedButton.icon(
+              onPressed: () => unawaited(_deleteCloudAccount(context, ref)),
+              icon: const Icon(Icons.cloud_off_outlined),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              label: Text(l10n.cloudAccountDeleteTitle),
+            ),
+          ],
         ],
       ),
+    );
+  }
+}
+
+class _TestFillExpansion extends StatefulWidget {
+  const _TestFillExpansion({required this.onFill});
+
+  final VoidCallback onFill;
+
+  @override
+  State<_TestFillExpansion> createState() => _TestFillExpansionState();
+}
+
+class _TestFillExpansionState extends State<_TestFillExpansion> {
+  var _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(top: AlmanacSpacing.xs),
+      title: Text(
+        l10n.testCalendarFillTitle,
+        style: AlmanacSettingsType.cardTitle(context),
+      ),
+      subtitle: Text(
+        l10n.testCalendarFillHint,
+        style: AlmanacSettingsType.hint(context),
+      ),
+      onExpansionChanged: (value) => setState(() => _expanded = value),
+      children: [
+        if (_expanded) ...[
+          Text(
+            l10n.testCalendarFillCatalogLabel,
+            style: AlmanacSettingsType.fieldLabel(context),
+          ),
+          const SizedBox(height: AlmanacSpacing.xs),
+          const TestCalendarFillCatalogList(),
+          const SizedBox(height: AlmanacSpacing.sm),
+          OutlinedButton.icon(
+            onPressed: widget.onFill,
+            icon: const Icon(Icons.science_outlined),
+            label: Text(l10n.testCalendarFillTitle),
+          ),
+          const SizedBox(height: AlmanacSpacing.sm),
+          const _TestProfileInterfaceButton(),
+        ],
+      ],
     );
   }
 }
@@ -167,7 +266,7 @@ class _TestProfileInterfaceButton extends ConsumerWidget {
         children: [
           Text(
             l10n.testProfileInterfaceHint,
-            style: Theme.of(context).textTheme.bodySmall,
+            style: AlmanacSettingsType.hint(context),
           ),
           const SizedBox(height: AlmanacSpacing.sm),
           for (final access in _previews)
@@ -224,33 +323,6 @@ class _TestProfileInterfaceButton extends ConsumerWidget {
           ),
         ],
       ],
-    );
-  }
-}
-
-class _ProfilesSection extends ConsumerWidget {
-  const _ProfilesSection();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = AppLocalizations.of(context);
-
-    return AlmanacCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            l10n.profilesTitle,
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          const SizedBox(height: AlmanacSpacing.xs),
-          OutlinedButton.icon(
-            onPressed: () => ProfileManagerSheet.show(context),
-            icon: const Icon(Icons.manage_accounts_outlined),
-            label: Text(l10n.manageProfiles),
-          ),
-        ],
-      ),
     );
   }
 }

@@ -5,6 +5,7 @@ import '../../../state/app_providers.dart';
 import '../../../state/calendar_events_notifier.dart';
 import '../../../state/calendar_filter_providers.dart';
 import '../../../core/theme/almanac_tokens.dart';
+import '../../../core/ui/almanac_buttons.dart';
 import '../../../core/ui/almanac_sheets.dart';
 import '../../calendar_event_index.dart';
 import '../../calendar_types.dart';
@@ -23,11 +24,9 @@ class DayEventsSheet extends ConsumerWidget {
     this.onViewEvent,
     required this.onDeleteEvent,
     required this.onCreateEvent,
-    required this.onEventUpdated,
+    this.onEventUpdated,
     this.onShiftQuickAction,
-    required this.onOpenWeekView,
-    this.showSwipeHint = false,
-    this.onSwipeHintDismissed,
+    this.embedded = false,
   });
 
   final DateTime date;
@@ -36,11 +35,9 @@ class DayEventsSheet extends ConsumerWidget {
   final ValueChanged<AppEvent>? onViewEvent;
   final EventDeleteCallback onDeleteEvent;
   final VoidCallback onCreateEvent;
-  final ValueChanged<AppEvent> onEventUpdated;
+  final ValueChanged<AppEvent>? onEventUpdated;
   final ShiftQuickActionCallback? onShiftQuickAction;
-  final VoidCallback onOpenWeekView;
-  final bool showSwipeHint;
-  final VoidCallback? onSwipeHintDismissed;
+  final bool embedded;
 
   static Future<void> show({
     required BuildContext context,
@@ -51,21 +48,19 @@ class DayEventsSheet extends ConsumerWidget {
     required EventDeleteCallback onDeleteEvent,
     required VoidCallback onCreateEvent,
     String? createLabel,
-    required ValueChanged<AppEvent> onEventUpdated,
+    ValueChanged<AppEvent>? onEventUpdated,
     ShiftQuickActionCallback? onShiftQuickAction,
     required VoidCallback onOpenWeekView,
-    bool showSwipeHint = false,
-    VoidCallback? onSwipeHintDismissed,
   }) {
     final l10n = AppLocalizations.of(context);
 
     return showAlmanacSheet<void>(
       context: context,
       title: l10n.fullDate(date),
-      size: AlmanacPanelSize.cover,
-      useSafeArea: false,
+      size: AlmanacPanelSize.expanded,
+      scrollable: false,
       footer: Builder(
-        builder: (context) {
+        builder: (sheetContext) {
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -79,15 +74,19 @@ class DayEventsSheet extends ConsumerWidget {
                 ),
                 label: Text(createLabel ?? l10n.addEvent),
               ),
-              const SizedBox(height: AlmanacSpacing.xs),
-              OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.pop(context);
-                  onOpenWeekView();
-                },
-                icon: const Icon(Icons.view_week_outlined),
-                label: Text(l10n.openWeekViewAction),
-              ),
+              if (onOpenWeekView != null) ...[
+                AlmanacGap.xs,
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheetContext);
+                    onOpenWeekView();
+                  },
+                  icon: const Icon(Icons.view_week_outlined),
+                  label: Text(l10n.openWeekViewAction),
+                ),
+              ],
+              AlmanacGap.xs,
+              AlmanacDoneButton(onPressed: () => Navigator.pop(sheetContext)),
             ],
           );
         },
@@ -95,15 +94,13 @@ class DayEventsSheet extends ConsumerWidget {
       child: DayEventsSheet(
         date: date,
         activeProfileId: activeProfileId,
+        embedded: true,
         onEditEvent: onEditEvent,
         onViewEvent: onViewEvent,
         onDeleteEvent: onDeleteEvent,
         onCreateEvent: onCreateEvent,
         onEventUpdated: onEventUpdated,
         onShiftQuickAction: onShiftQuickAction,
-        onOpenWeekView: onOpenWeekView,
-        showSwipeHint: showSwipeHint,
-        onSwipeHintDismissed: onSwipeHintDismissed,
       ),
     );
   }
@@ -125,24 +122,26 @@ class DayEventsSheet extends ConsumerWidget {
       colorFilter,
     );
 
-    return EventsPanel(
-      date: date,
-      events: dayEvents,
-      activeProfileId: activeProfileId,
-      profileNamesById: profileNamesById,
-      colorFilterActive: colorFilter.isNotEmpty,
-      showDateHeader: false,
-      showSwipeHint: showSwipeHint,
-      onSwipeHintDismissed: onSwipeHintDismissed,
-      shrinkWrap: true,
-      showCreateAction: false,
-      enableSwipe: !ref.watch(activeProfileAccessProvider).canBookOnly,
-      onViewEvent: onViewEvent,
-      onEditEvent: onEditEvent,
-      onDeleteEvent: onDeleteEvent,
-      onCreateEvent: onCreateEvent,
-      onEventUpdated: onEventUpdated,
-      onShiftQuickAction: onShiftQuickAction,
+    return SizedBox.expand(
+      child: EventsPanel(
+        date: date,
+        events: dayEvents,
+        activeProfileId: activeProfileId,
+        profileNamesById: profileNamesById,
+        colorFilterActive: colorFilter.isNotEmpty,
+        showDateHeader: false,
+        shrinkWrap: false,
+        showCreateAction: false,
+        showListCaptions: !embedded,
+        framed: false,
+        enableSwipe: ref.watch(activeProfileAccessProvider).canEditEvents,
+        onViewEvent: onViewEvent,
+        onEditEvent: onEditEvent,
+        onDeleteEvent: onDeleteEvent,
+        onCreateEvent: onCreateEvent,
+        onEventUpdated: onEventUpdated,
+        onShiftQuickAction: onShiftQuickAction,
+      ),
     );
   }
 }

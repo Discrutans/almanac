@@ -19,10 +19,8 @@ bool shouldShowCalendarTodayButton({
     case CalendarMode.year:
       return nav.focusedMonth.year != todayKey.year;
     case CalendarMode.week:
-      if (!isTodayInSelectedWeek(nav.selectedDate, todayKey)) {
-        return true;
-      }
-      return viewState?.showToday ?? false;
+      if (viewState != null) return viewState.showToday;
+      return !isTodayInSelectedWeek(nav.selectedDate, todayKey);
     case CalendarMode.agenda:
       if (nav.focusedMonth.year != todayKey.year ||
           nav.focusedMonth.month != todayKey.month) {

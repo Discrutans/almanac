@@ -2,7 +2,7 @@
 
 > Timed-перенос и preview: `WeekTimedDragLayer` + `WeekHoldMoveRecognizer` + `WeekMoveController`. Сверка: [project-guide §11](project-guide.md#11-актуальность-документации).
 
-Недельный вид Almanac: **wide (7 дней)** и **carousel (3 дня)**.  
+Недельный вид Almanac: **wide** (широкий экран) и **carousel** (узкий). Число видимых дней — **7 или 3** (`weekVisibleDays`).  
 Визуальный язык: квадратные ячейки часа + `WeekEventCellContourPainter`.  
 Документ закрывает фазы A–C плана week UI/UX.
 
@@ -12,13 +12,15 @@
 
 ```
 week_view.dart
-  ├─ week_layout.dart          — compact vs carousel, hint banner
+  ├─ week_layout.dart          — compact vs carousel
   ├─ week_carousel_panel.dart  — обёртка WeekCarouselUnified
-  ├─ week_carousel_sync.dart   — select/snap/DnD hit-test/autoscroll
+  ├─ week_carousel_sync.dart   — camera reveal / window shift / autoscroll
   └─ week_events_panel.dart    — WeekEventsDropGrid (wide)
 widgets/week/
-  ├─ week_carousel_unified.dart — strip + shared vertical scroll + lanes
-  ├─ week_events_drop_grid.dart — 7-col timed scroll + overlays
+  ├─ week_session.dart          — camera → selection → slot → lock
+  ├─ week_camera.dart           — dayIndex × columnWidth, 3↔7 remap
+  ├─ week_carousel_unified.dart — sticky strip + one horizontal ScrollPosition
+  ├─ week_events_drop_grid.dart — 3/7-col timed scroll + overlays
   ├─ week_day_column.dart       — tiles, slot, armed, preview, resize
   ├─ week_hour_grid.dart        — lines, labels, now-line
   ├─ week_hour_axis.dart        — segments, hideEmpty, pin helpers
@@ -63,8 +65,8 @@ widgets/week/
 
 ### Режим-специфично
 
-- **Carousel:** sticky strip + horizontal sync strip↔timed; ghost lanes; week-shift autoscroll; `itemExtent` paging.
-- **Wide:** 7 `Expanded` columns; now-line left = `index * colWidth`; no ghost.
+- **Carousel:** `WeekSession` walks camera → selection → slot → lock. One `ScrollPosition`; sticky strip reads the same offset. 3- and 7-day snap one column (hour-label gutter on the left). 3↔7 remap keeps the left `dayIndex`. Slot never drives the camera and is dropped when its day leaves the frame. Empty tap opens the create sheet (30 min ghost); long-press resizes on the grid.
+- **Wide:** колонки `Expanded` (3 или 7); now-line left = `index * colWidth`; удержание DnD у края сдвигает неделю (±7 дней).
 
 ### Z-order (оба режима)
 
@@ -73,32 +75,37 @@ widgets/week/
 
 ### Scroll ownership
 
-- Carousel timed: один `_timedScroll`; horizontal days: parent `controller`; strip: `_stripScroll` synced.
+- Carousel: один горизонтальный `ScrollPosition` (`controller`); полоска дат — overlay с тем же offset; вертикаль часов — `_timedScroll`.
 - Wide timed: `_timedScroll`; no horizontal day scroll.
+- Слот не сбрасывается на старте свайпа; исчезает, если его день ушёл из кадра.
+
+### Жест карусели (3 / 7)
+
+Палец ведёт ленту свободно; отпускание пружинит к ближайшей колонке дня (3 и 7). Свайп сдвигает левый день на +1, `selectedDate` не меняется; ◀ ▶ сдвигают камеру на день. Шапка — видимый диапазон от левой колонки. Empty tap: слот 1 час (без шторки); «Создать» открывает форму. Drag карточки: Overlay-lift 0.8 с диапазоном времени; autoscroll 48 px постоянной скоростью.
 
 ## Spec — каталог функций
 
 | # | Функция | Carousel | Wide | Приёмка |
 |---|---------|----------|------|---------|
-| 1 | Select / snap / center / today | да | select only | Центр выбранного дня стабилен |
+| 1 | Select / snap / reveal / today | да | select only | Камера не прыгает, если день уже в кадре |
 | 2 | Sticky strip | да | N/A (month/week chrome иначе) | Strip не уезжает с часами |
-| 3 | Ghost days | да | N/A | Opacity `ghostOpacity`, drop ok |
+| 3 | Ghost days | нет | N/A | Лента сплошная; колонки равноправны |
 | 4 | Monolithic grid | да | да | Без стыков колонок |
 | 5 | Labels + live | да | да | Live только на labels |
 | 6 | Now-line | overlay | overlay | Только сегодня, sync scroll |
-| 7 | hideEmpty + pin | да | да | Expand/collapse без улёта фокуса |
+| 7 | 24h axis + pin | да | да | Ось всегда полные сутки; pin при zoom/drag |
 | 8 | Pinch zoom | да | да | Labels scale, pin держит минуты |
 | 9 | Timed tiles + cascade | да | да | Contour = cell; пороги из tokens |
 | 10 | All-day in pad | да | да | Не ломает timed hit-test |
-| 11 | Empty → slot | да | да | 1h slot + axis expand |
+| 11 | Empty → slot | да | да | 1 час; шторка только с кнопки «Создать» |
 | 12 | Slot + handles | да | да | Сильнее preview |
 | 13 | Resize event | да | да | Live labels, commit/cancel |
 | 14 | Armed / lock | да | да | Delays из policy |
-| 15 | Drag + preview | да | да | Preview слабее slot |
+| 15 | Drag + preview | да | да | Overlay 0.8 + start–end; preview слабее slot |
 | 16 | Slot drag | да | да | Тот же preview pipeline |
-| 17 | Autoscroll | V+H | V | Края двигают сетку |
+| 17 | Autoscroll | V+H + extend | V + week shift | Край 48 px, горизонталь постоянной скоростью |
 | 18 | Overlap warn | да | да | Warn, не блок timed |
-| 19 | Drag hint | да | да | Dismissible banner |
+| 19 | Drag hint | — | — | Тур при первом запуске / Настройки → Подсказки |
 | 20 | Color / foreign | да | да | Opacity/marker из profile visual |
 
 ### Состояния рамки

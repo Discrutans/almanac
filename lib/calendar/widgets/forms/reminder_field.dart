@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/almanac_tokens.dart';
-import '../../../core/ui/almanac_time_field.dart';
-import '../../event_time_utils.dart';
+import '../../../state/app_providers.dart';
+import 'event_form_sections.dart';
+import 'reminder_offset_block.dart';
 
-/// Напоминание: время, когда прийдёт уведомление. Пустое поле — без напоминания.
-class ReminderField extends StatefulWidget {
+/// Проверено 2026-11-03: не менять без явного запроса.
+/// Напоминание в форме: флажок. Смещение задаётся в том же окне, что и время.
+class ReminderField extends ConsumerWidget {
   const ReminderField({
     super.key,
     this.eventStartTime = '',
@@ -14,133 +18,110 @@ class ReminderField extends StatefulWidget {
     this.compact = false,
   });
 
+  static const checkboxKey = ValueKey<String>('reminder-checkbox');
+
   final String eventStartTime;
   final int? minutesBefore;
   final ValueChanged<int?> onChanged;
   final bool compact;
 
-  @override
-  State<ReminderField> createState() => _ReminderFieldState();
-}
-
-class _ReminderFieldState extends State<ReminderField> {
-  final TextEditingController _timeController = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    _syncControllerFromWidget();
+  int _fallbackMinutes(WidgetRef ref) {
+    return ref.read(localDataStoreProvider).defaultReminderMinutes ?? 15;
   }
 
-  @override
-  void didUpdateWidget(covariant ReminderField oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final startChanged = oldWidget.eventStartTime != widget.eventStartTime;
-    final minutesChanged = oldWidget.minutesBefore != widget.minutesBefore;
-
-    if (minutesChanged && !startChanged) {
-      _syncControllerFromWidget();
-      return;
-    }
-
-    if (startChanged) {
-      _syncControllerFromWidget();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _emitValue();
-      });
-    }
-  }
-
-  void _syncControllerFromWidget() {
-    _timeController.text =
-        reminderFireTimeText(
-          eventStartTime: widget.eventStartTime,
-          minutesBefore: widget.minutesBefore,
-        ) ??
-        '';
-  }
-
-  @override
-  void dispose() {
-    _timeController.dispose();
-    super.dispose();
-  }
-
-  bool get _hasEventStart => parseAlmanacTime(widget.eventStartTime) != null;
-
-  int? _readMinutesBefore() {
-    if (!_hasEventStart) return null;
-    return minutesBeforeFromReminderFireTimeText(
-      eventStartTime: widget.eventStartTime,
-      reminderTimeText: _timeController.text,
+  Future<void> _pickOffset(BuildContext context, WidgetRef ref) async {
+    final picked = await showAlmanacReminderOffsetPicker(
+      context: context,
+      initialMinutes: minutesBefore ?? _fallbackMinutes(ref),
     );
-  }
-
-  void _emitValue() {
-    if (!_hasEventStart) return;
-
-    final trimmed = _timeController.text.trim();
-    if (trimmed.isEmpty) {
-      widget.onChanged(null);
-      return;
-    }
-
-    final minutes = _readMinutesBefore();
-    if (minutes != null) widget.onChanged(minutes);
+    if (picked == null) return;
+    onChanged(picked);
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final hasText = _timeController.text.trim().isNotEmpty;
-    final minutes = _readMinutesBefore();
-    final invalid = _hasEventStart && hasText && minutes == null;
+    final highlight = context.profileHighlight;
+    final checked = minutesBefore != null;
+    final summary = checked
+        ? l10n.reminderBeforeEventSummary(minutesBefore!)
+        : l10n.reminderOffsetHint;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AlmanacTimeField(
-          controller: _timeController,
-          label: l10n.reminderFireTimeLabel,
-          helperText: widget.compact ? '' : l10n.reminderFireTimeHint,
-          isDense: widget.compact,
-          readOnly: !_hasEventStart,
-          onChanged: () {
-            _emitValue();
-            setState(() {});
-          },
+    return CheckboxListTile(
+      key: checkboxKey,
+      contentPadding: EdgeInsets.zero,
+      controlAffinity: ListTileControlAffinity.leading,
+      value: checked,
+      title: Text(l10n.reminder),
+      subtitle: Text(
+        summary,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: checked ? highlight.accentEnd : scheme.onSurfaceVariant,
         ),
-        if (!widget.compact && !_hasEventStart) ...[
-          const SizedBox(height: AlmanacSpacing.xxs),
-          Text(
-            l10n.reminderNeedsEventStart,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-          ),
-        ] else if (!widget.compact && invalid) ...[
-          const SizedBox(height: AlmanacSpacing.xxs),
-          Text(
-            l10n.reminderCustomInvalid,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: scheme.error),
-          ),
-        ] else if (!widget.compact && minutes != null) ...[
-          const SizedBox(height: AlmanacSpacing.xxs),
-          Text(
-            l10n.reminderBeforeEventSummary(minutes),
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: scheme.primary),
-          ),
-        ] else if (!widget.compact) ...[
-          const SizedBox(height: AlmanacSpacing.xxs),
-          Text(l10n.reminderNone, style: Theme.of(context).textTheme.bodySmall),
-        ],
-      ],
+      ),
+      secondary: IconButton(
+        tooltip: l10n.pickReminderTooltip,
+        onPressed: () => _pickOffset(context, ref),
+        icon: const Icon(Icons.schedule_outlined, size: 20),
+      ),
+      onChanged: (value) {
+        if (value == true) {
+          onChanged(minutesBefore ?? _fallbackMinutes(ref));
+          return;
+        }
+        onChanged(null);
+      },
+    );
+  }
+}
+
+/// Компактный колокольчик рядом со временем события.
+class ReminderIconButton extends ConsumerWidget {
+  const ReminderIconButton({
+    super.key,
+    required this.minutesBefore,
+    required this.onChanged,
+  });
+
+  static const buttonKey = ValueKey<String>('reminder-icon');
+
+  final int? minutesBefore;
+  final ValueChanged<int?> onChanged;
+
+  int _fallbackMinutes(WidgetRef ref) {
+    return ref.read(localDataStoreProvider).defaultReminderMinutes ?? 15;
+  }
+
+  Future<void> _pick(BuildContext context, WidgetRef ref) async {
+    final picked = await showAlmanacReminderOffsetPicker(
+      context: context,
+      initialMinutes: minutesBefore ?? _fallbackMinutes(ref),
+    );
+    if (picked == null) return;
+    onChanged(picked);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final on = minutesBefore != null;
+    return EventFormSideChip(
+      key: buttonKey,
+      icon: on
+          ? Icons.notifications_active_outlined
+          : Icons.notifications_outlined,
+      label: on ? l10n.reminderLabel(minutesBefore) : l10n.reminder,
+      selected: on,
+      tooltip: on
+          ? l10n.reminderBeforeEventSummary(minutesBefore!)
+          : l10n.reminder,
+      onTap: () async {
+        if (!on) onChanged(_fallbackMinutes(ref));
+        if (!context.mounted) return;
+        await _pick(context, ref);
+      },
+      onLongPress: on ? () => onChanged(null) : null,
     );
   }
 }

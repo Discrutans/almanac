@@ -77,4 +77,9 @@ void main() {
     expect(packed.map((p) => p.columnCount).toSet(), {2});
     expect(packed.map((p) => p.columnIndex).toSet(), {0, 1});
   });
+
+  test('weekOverlapIndentPx stays small on 7-day phone columns', () {
+    expect(weekOverlapIndentPx(51), lessThanOrEqualTo(6));
+    expect(weekOverlapIndentPx(120), greaterThanOrEqualTo(10));
+  });
 }

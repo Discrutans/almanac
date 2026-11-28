@@ -56,21 +56,29 @@ class AlmanacProfileTheme extends ConsumerWidget {
 
   final Widget? child;
 
-  static Brightness _brightnessFor(ThemeMode mode) {
+  static Brightness _brightnessFor(BuildContext context, ThemeMode mode) {
     switch (mode) {
       case ThemeMode.light:
         return Brightness.light;
       case ThemeMode.dark:
         return Brightness.dark;
       case ThemeMode.system:
-        return WidgetsBinding.instance.platformDispatcher.platformBrightness;
+        return MediaQuery.platformBrightnessOf(context);
     }
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final profile = ref.watch(activeProfileNotifierProvider);
-    final brightness = _brightnessFor(profile.themeMode);
+    final theme = ref.watch(
+      contextProfilesProvider.select(
+        (state) => (
+          themeMode: state.active.themeMode,
+          seedColor: state.active.seedColor,
+          accentColor: state.active.accentColor,
+        ),
+      ),
+    );
+    final brightness = _brightnessFor(context, theme.themeMode);
 
     final overlay = brightness == Brightness.dark
         ? SystemUiOverlayStyle.light.copyWith(
@@ -88,9 +96,9 @@ class AlmanacProfileTheme extends ConsumerWidget {
       value: overlay,
       child: Theme(
         data: buildAlmanacTheme(
-          seedColor: profile.seedColor,
+          seedColor: theme.seedColor,
           brightness: brightness,
-          accentColor: profile.accentColor,
+          accentColor: theme.accentColor,
         ),
         child: child ?? const SizedBox.shrink(),
       ),

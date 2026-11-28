@@ -1,17 +1,432 @@
 part of '../month_statistics_panel.dart';
 
-Widget _fitChipWidth({required Widget child}) {
-  return LayoutBuilder(
-    builder: (context, constraints) {
-      final width = constraints.maxWidth;
-      return ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: width.isFinite && width > 0 ? width : 240,
+int _statsColumnCount(double width) {
+  if (width >= 720) return 4;
+  if (width >= 520) return 3;
+  return 2;
+}
+
+class _StatMetric {
+  const _StatMetric({
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.progress,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final double? progress;
+}
+
+class _PayLine {
+  const _PayLine(this.label, this.value);
+
+  final String label;
+  final String value;
+}
+
+class _MetricGrid extends StatelessWidget {
+  const _MetricGrid({required this.metrics, this.accent});
+
+  final List<_StatMetric> metrics;
+  final Color? accent;
+
+  @override
+  Widget build(BuildContext context) {
+    if (metrics.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = _statsColumnCount(constraints.maxWidth);
+        final rows = <Widget>[];
+        for (var i = 0; i < metrics.length; i += columns) {
+          if (i > 0) rows.add(const SizedBox(height: AlmanacSpacing.xs));
+          rows.add(
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var j = 0; j < columns; j++) ...[
+                    if (j > 0) const SizedBox(width: AlmanacSpacing.xs),
+                    Expanded(
+                      child: i + j < metrics.length
+                          ? _MetricTile(metric: metrics[i + j], accent: accent)
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }
+        return Column(children: rows);
+      },
+    );
+  }
+}
+
+class _MetricTile extends StatelessWidget {
+  const _MetricTile({required this.metric, this.accent});
+
+  final _StatMetric metric;
+  final Color? accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = accent ?? scheme.primary;
+    final textTheme = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        borderRadius: AlmanacRadius.chip,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AlmanacSpacing.sm,
+          AlmanacSpacing.sm,
+          AlmanacSpacing.sm,
+          AlmanacSpacing.sm,
         ),
-        child: child,
-      );
-    },
-  );
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(metric.icon, size: 16, color: color),
+                const SizedBox(width: AlmanacSpacing.xxs),
+                Expanded(
+                  child: Text(
+                    metric.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AlmanacSpacing.xxs),
+            Text(
+              metric.value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(height: AlmanacSpacing.xs),
+            ClipRRect(
+              borderRadius: AlmanacRadius.chip,
+              child: LinearProgressIndicator(
+                value: (metric.progress ?? 0).clamp(0.0, 1.0),
+                minHeight: 4,
+                color: metric.progress == null ? Colors.transparent : color,
+                backgroundColor: metric.progress == null
+                    ? Colors.transparent
+                    : scheme.surfaceContainerHighest,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.title, this.action});
+
+  final String title;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+        ),
+        if (action != null)
+          Flexible(
+            fit: FlexFit.loose,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: action,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _HeroAmount extends StatelessWidget {
+  const _HeroAmount({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.primary.withValues(alpha: 0.08),
+        borderRadius: AlmanacRadius.chip,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AlmanacSpacing.sm,
+          vertical: AlmanacSpacing.sm,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              label,
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.4,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FactRow extends StatelessWidget {
+  const _FactRow({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 16, color: scheme.primary),
+        const SizedBox(width: AlmanacSpacing.xs),
+        Expanded(
+          child: Text(
+            text,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.3,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PayDetailList extends StatelessWidget {
+  const _PayDetailList({required this.lines});
+
+  final List<_PayLine> lines;
+
+  @override
+  Widget build(BuildContext context) {
+    if (lines.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < lines.length; i++) ...[
+          if (i > 0) const SizedBox(height: AlmanacSpacing.xs),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  lines[i].label,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AlmanacSpacing.sm),
+              Flexible(
+                child: Text(
+                  lines[i].value,
+                  textAlign: TextAlign.end,
+                  style: textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _WeekBars extends StatelessWidget {
+  const _WeekBars({required this.counts, required this.maxCount});
+
+  final List<int> counts;
+  final int maxCount;
+
+  @override
+  Widget build(BuildContext context) {
+    if (counts.isEmpty || maxCount <= 0) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          l10n.byWeeks,
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: AlmanacSpacing.xs),
+        SizedBox(
+          height: 52,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (var i = 0; i < counts.length; i++) ...[
+                if (i > 0) const SizedBox(width: 4),
+                Expanded(
+                  child: Tooltip(
+                    message: '${i + 1}: ${counts[i]}',
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: FractionallySizedBox(
+                              heightFactor: (counts[i] / maxCount).clamp(
+                                0.12,
+                                1,
+                              ),
+                              widthFactor: 1,
+                              alignment: Alignment.bottomCenter,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: scheme.primary.withValues(
+                                    alpha: 0.22 + 0.55 * (counts[i] / maxCount),
+                                  ),
+                                  borderRadius: AlmanacRadius.control,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${counts[i]}',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CategoryBar extends StatelessWidget {
+  const _CategoryBar({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.total,
+    required this.color,
+    this.countText,
+  });
+
+  final IconData icon;
+  final String label;
+  final int value;
+  final int total;
+  final Color color;
+  final String? countText;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final ratio = total == 0 ? 0.0 : value / total;
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: AlmanacSpacing.xs),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.labelMedium,
+              ),
+            ),
+            Text(
+              countText ?? '$value',
+              style: textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: AlmanacRadius.chip,
+          child: LinearProgressIndicator(
+            value: ratio.clamp(0.0, 1.0),
+            minHeight: 6,
+            color: color,
+            backgroundColor: scheme.surfaceContainerHighest,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _SavingsGoalStats extends StatelessWidget {
@@ -64,394 +479,21 @@ class _SavingsGoalStats extends StatelessWidget {
       );
     }
 
-    return _UnifiedStatGroup(
-      title: goal.title,
-      subtitle: formatMoney(goal.targetAmount),
-      titleIcon: Icons.savings_outlined,
-      accentColor: Color(goal.effectiveColorValue),
-      metrics: metrics,
-    );
-  }
-}
-
-class _StatMetric {
-  const _StatMetric({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-}
-
-class _UnifiedStatGroup extends StatelessWidget {
-  const _UnifiedStatGroup({
-    required this.metrics,
-    this.title,
-    this.subtitle,
-    this.titleIcon,
-    this.accentColor,
-    this.detailLines,
-    this.detailTitle,
-  });
-
-  final List<_StatMetric> metrics;
-  final String? title;
-  final String? subtitle;
-  final IconData? titleIcon;
-  final Color? accentColor;
-  final List<String>? detailLines;
-  final String? detailTitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final visibleMetrics = metrics;
-    final lines = detailLines?.where((line) => line.isNotEmpty).toList() ?? [];
-    if (visibleMetrics.isEmpty && lines.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    final colorScheme = Theme.of(context).colorScheme;
-    final accent = accentColor ?? colorScheme.primary;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AlmanacSpacing.sm),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            colorScheme.surfaceContainerHighest.withValues(alpha: 0.8),
-            colorScheme.surfaceContainerLow.withValues(alpha: 0.95),
-          ],
-        ),
-        borderRadius: AlmanacRadius.chip,
-        border: Border.all(color: accent.withValues(alpha: 0.18)),
-        boxShadow: AlmanacElevation.subtleShadow(colorScheme),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (title != null) ...[
-            Row(
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.12),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Icon(
-                      titleIcon ?? Icons.flag_outlined,
-                      size: 15,
-                      color: accent,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: AlmanacSpacing.xs),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title!,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (subtitle != null)
-                        Text(
-                          subtitle!,
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(color: colorScheme.onSurfaceVariant),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            if (visibleMetrics.isNotEmpty || lines.isNotEmpty)
-              const SizedBox(height: AlmanacSpacing.sm),
-          ],
-          if (visibleMetrics.isNotEmpty)
-            Wrap(
-              spacing: AlmanacSpacing.md,
-              runSpacing: AlmanacSpacing.sm,
-              children: [
-                for (final metric in visibleMetrics)
-                  _InlineStatMetric(metric: metric, accent: accent),
-              ],
-            ),
-          if (lines.isNotEmpty) ...[
-            if (visibleMetrics.isNotEmpty) ...[
-              const SizedBox(height: AlmanacSpacing.sm),
-              Divider(height: 1, color: accent.withValues(alpha: 0.12)),
-              const SizedBox(height: AlmanacSpacing.sm),
-            ],
-            Text(
-              detailTitle ?? AppLocalizations.of(context).paySummaryDetails,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: AlmanacSpacing.xxs),
-            for (var i = 0; i < lines.length; i++) ...[
-              if (i > 0) const SizedBox(height: 4),
-              Text(
-                lines[i],
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                  height: 1.35,
-                ),
-              ),
-            ],
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _InlineStatMetric extends StatelessWidget {
-  const _InlineStatMetric({required this.metric, required this.accent});
-
-  final _StatMetric metric;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return _fitChipWidth(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.12),
-              shape: BoxShape.circle,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(6),
-              child: Icon(metric.icon, size: 15, color: accent),
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '${goal.title} · ${formatMoney(goal.targetAmount)}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+            color: Color(goal.effectiveColorValue),
           ),
-          const SizedBox(width: AlmanacSpacing.xs),
-          Flexible(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  metric.value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-                Text(
-                  metric.label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatChip extends StatelessWidget {
-  const _StatChip({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return _fitChipWidth(
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AlmanacSpacing.sm,
-          vertical: AlmanacSpacing.xs + 2,
         ),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              colorScheme.surfaceContainerHighest.withValues(alpha: 0.8),
-              colorScheme.surfaceContainerLow.withValues(alpha: 0.95),
-            ],
-          ),
-          borderRadius: AlmanacRadius.chip,
-          border: Border.all(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.18),
-          ),
-          boxShadow: AlmanacElevation.subtleShadow(colorScheme),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: colorScheme.primary.withValues(alpha: 0.12),
-                shape: BoxShape.circle,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Icon(icon, size: 15, color: colorScheme.primary),
-              ),
-            ),
-            const SizedBox(width: AlmanacSpacing.xs),
-            Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                  Text(
-                    label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _StatCategoryChip extends StatelessWidget {
-  const _StatCategoryChip({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.total,
-    required this.color,
-    this.countText,
-  });
-
-  final IconData icon;
-  final String label;
-  final int value;
-  final int total;
-  final Color color;
-  final String? countText;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final ratio = total == 0 ? 0.0 : value / total;
-
-    return _fitChipWidth(
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AlmanacSpacing.sm,
-          vertical: AlmanacSpacing.xs + 2,
-        ),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              colorScheme.surfaceContainerHighest.withValues(alpha: 0.8),
-              colorScheme.surfaceContainerLow.withValues(alpha: 0.95),
-            ],
-          ),
-          borderRadius: AlmanacRadius.chip,
-          border: Border.all(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.18),
-          ),
-          boxShadow: AlmanacElevation.subtleShadow(colorScheme),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.12),
-                borderRadius: AlmanacRadius.control,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Icon(icon, size: 15, color: color),
-              ),
-            ),
-            const SizedBox(width: AlmanacSpacing.xs),
-            Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    countText ?? '$value',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  SizedBox(
-                    width: 72,
-                    child: ClipRRect(
-                      borderRadius: AlmanacRadius.chip,
-                      child: LinearProgressIndicator(
-                        value: ratio,
-                        minHeight: 3,
-                        color: color,
-                        backgroundColor: colorScheme.surfaceContainerHighest,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+        const SizedBox(height: AlmanacSpacing.xs),
+        _MetricGrid(metrics: metrics, accent: Color(goal.effectiveColorValue)),
+      ],
     );
   }
 }

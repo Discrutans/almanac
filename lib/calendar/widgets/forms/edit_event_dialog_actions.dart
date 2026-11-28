@@ -4,6 +4,7 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
   late final TextEditingController _titleController;
   late final TextEditingController _startController;
   late final TextEditingController _endController;
+  late final List<ExtraTimeWindowControllers> _extraWindows;
   late final TextEditingController _notesController;
   late final TextEditingController _incomeController;
   late final TextEditingController _pomodoroWorkController;
@@ -25,6 +26,10 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
   bool _isDeleting = false;
   late bool _showMoreOptions;
   late RecurrenceEditScope _recurrenceEditScope;
+  late DateTime _startDate;
+  late DateTime _endDate;
+  late bool _allDay;
+  late bool _isUndated;
   final _checklistEditorKey = GlobalKey<ChecklistEditorState>();
 
   bool get _isScheduleEvent => widget.event.entrySource.isScheduleRelated;
@@ -88,7 +93,7 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
         widget.event.copyWith(
           kind: CalendarEntryKind.note,
           title: _resolveTitle(l10n),
-          dateTimeRange: AppEvent.dateOnlyRange(eventDate),
+          dateTimeRange: AppEvent.dateOnlyRange(_startDate),
           startTime: '',
           endTime: '',
           color: _selectedColor,
@@ -103,6 +108,7 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
           attachments: _attachments,
           reminderMinutesBefore: null,
           overtimeMinutes: null,
+          isUndated: _isUndated,
         ),
       );
       return;
@@ -123,7 +129,7 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
         widget.event.copyWith(
           kind: CalendarEntryKind.checklist,
           title: _resolveTitle(l10n),
-          dateTimeRange: AppEvent.dateOnlyRange(eventDate),
+          dateTimeRange: AppEvent.dateOnlyRange(_startDate),
           startTime: '',
           endTime: '',
           color: _selectedColor,
@@ -137,6 +143,7 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
           pomodoroEnabled: _pomodoroEnabled,
           pomodoroWorkMinutes: pomodoro.work,
           pomodoroBreakMinutes: pomodoro.breakMinutes,
+          isUndated: _isUndated,
         ),
       );
       return;
@@ -211,20 +218,60 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
       return;
     }
 
-    final parsed = parsePersonalEventTimes(
-      startRaw: _startController.text,
-      endRaw: _endController.text,
-    );
-    if (parsed == null) {
-      setState(() => _error = l10n.invalidTime);
-      return;
-    }
+    final DateTimeRange range;
+    final String startTimeText;
+    final String endTimeText;
+    var reminder = _reminderMinutesBefore;
+    List<EventTimeInterval> extraIntervals;
 
-    final range = buildPersonalEventDateTimeRange(
-      day: eventDate,
-      start: parsed.start,
-      end: parsed.end,
-    );
+    if (_allDay) {
+      if (_endDate.isBefore(_startDate)) {
+        setState(() => _error = l10n.invalidTime);
+        return;
+      }
+      range = _allDayDateRange(_startDate, _endDate);
+      startTimeText = '';
+      endTimeText = '';
+      reminder = null;
+      extraIntervals = const [];
+    } else {
+      final parsed = parsePersonalEventTimes(
+        startRaw: _startController.text,
+        endRaw: _endController.text,
+      );
+      if (parsed == null) {
+        setState(() => _error = l10n.invalidTime);
+        return;
+      }
+
+      final startDateTime = DateTime(
+        _startDate.year,
+        _startDate.month,
+        _startDate.day,
+        parsed.start.hour,
+        parsed.start.minute,
+      );
+      final DateTime endDateTime;
+      if (parsed.end == null) {
+        endDateTime = startDateTime.add(openEndedEventDuration);
+      } else {
+        endDateTime = DateTime(
+          _endDate.year,
+          _endDate.month,
+          _endDate.day,
+          parsed.end!.hour,
+          parsed.end!.minute,
+        );
+        if (!endDateTime.isAfter(startDateTime)) {
+          setState(() => _error = l10n.invalidTime);
+          return;
+        }
+      }
+      range = DateTimeRange(start: startDateTime, end: endDateTime);
+      startTimeText = formatAlmanacTime(parsed.start);
+      endTimeText = parsed.end == null ? '' : formatAlmanacTime(parsed.end!);
+      extraIntervals = extraIntervalsFromControllers(_extraWindows);
+    }
 
     // Overlaps are allowed; warning is shown in the form UI.
 
@@ -247,8 +294,8 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
         id: masterId,
         kind: CalendarEntryKind.event,
         title: title,
-        startTime: formatAlmanacTime(parsed.start),
-        endTime: parsed.end == null ? '' : formatAlmanacTime(parsed.end!),
+        startTime: startTimeText,
+        endTime: endTimeText,
         dateTimeRange: range,
         color: _selectedColor,
         checklist: const [],
@@ -264,12 +311,30 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
         incomeAmount: incomeAmount,
         isGift: _isGift,
         clearIncomeAmount: incomeAmount == null,
-        reminderMinutesBefore: _reminderMinutesBefore,
+        reminderMinutesBefore: reminder,
+        extraIntervals: extraIntervals,
         pomodoroEnabled: _pomodoroEnabled,
         pomodoroWorkMinutes: pomodoro.work,
         pomodoroBreakMinutes: pomodoro.breakMinutes,
+        isUndated: false,
       ),
     );
+  }
+
+  DateTimeRange _allDayDateRange(DateTime start, DateTime end) {
+    if (start.year == end.year &&
+        start.month == end.month &&
+        start.day == end.day) {
+      return AppEvent.dateOnlyRange(start);
+    }
+
+    final rangeStart = DateTime(start.year, start.month, start.day);
+    final rangeEnd = DateTime(
+      end.year,
+      end.month,
+      end.day,
+    ).add(const Duration(days: 1));
+    return DateTimeRange(start: rangeStart, end: rangeEnd);
   }
 
   Future<void> _persistUpdated(AppEvent updated) async {
@@ -284,7 +349,12 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
         current: updated.attachments,
       );
       await widget.onSave(updated, recurrenceScope: _recurrenceEditScope);
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      if (widget.embedded) {
+        widget.onCancel?.call();
+      } else {
+        Navigator.pop(context);
+      }
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -299,10 +369,14 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
     if (_isSaving || _isDeleting || widget.onDelete == null) return;
 
     final l10n = AppLocalizations.of(context);
+    final deletesSeries =
+        widget.event.hasRecurrence || widget.event.isRecurrenceOccurrence;
     final confirmed = await showAlmanacConfirm(
       context: context,
       title: l10n.deleteEvent,
-      message: l10n.deleteEventConfirm,
+      message: deletesSeries
+          ? l10n.deleteRecurringEventConfirm
+          : l10n.deleteEventConfirm,
       cancelLabel: l10n.cancel,
       confirmLabel: l10n.deleteEvent,
       destructive: true,
@@ -317,7 +391,12 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
 
     try {
       await widget.onDelete!(widget.event);
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      if (widget.embedded) {
+        widget.onDismiss?.call();
+      } else {
+        Navigator.pop(context);
+      }
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -350,7 +429,12 @@ mixin _EditEventDialogActions on State<EditEventDialog> {
 
     try {
       await widget.onRevertOverride!(widget.event);
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      if (widget.embedded) {
+        widget.onDismiss?.call();
+      } else {
+        Navigator.pop(context);
+      }
     } catch (error) {
       if (mounted) {
         setState(() {

@@ -53,12 +53,14 @@ class EntryCapabilities {
     switch (source) {
       case CalendarEntrySource.personal:
         final series = event.hasRecurrence || event.isRecurrenceOccurrence;
+        // Occurrences are expanded views of one master; deleting removes the series.
+        const canDelete = true;
         return EntryCapabilities(
           source: source,
           isPersisted: isPersisted,
           isEphemeralView: isEphemeralView,
-          canDelete: !event.isRecurrenceOccurrence,
-          canSwipeDelete: !event.isRecurrenceOccurrence,
+          canDelete: canDelete,
+          canSwipeDelete: canDelete,
           canRevertOverride: false,
           canDragInWeekView: !series,
           canUnlockForWeekMove: series,
@@ -66,7 +68,7 @@ class EntryCapabilities {
           canSetRecurrence: true,
           canSetPomodoro: true,
           editsCreateScheduleOverride: false,
-          showDeleteInEditor: !event.isRecurrenceOccurrence,
+          showDeleteInEditor: canDelete,
         );
       case CalendarEntrySource.booking:
         return EntryCapabilities(
@@ -142,7 +144,7 @@ class EntryCapabilities {
           canSwipeDelete: false,
           canRevertOverride: false,
           canDragInWeekView: false,
-          canUnlockForWeekMove: true,
+          canUnlockForWeekMove: false,
           canChangeKind: false,
           canSetRecurrence: false,
           canSetPomodoro: false,
@@ -158,7 +160,7 @@ class EntryCapabilities {
           canSwipeDelete: false,
           canRevertOverride: true,
           canDragInWeekView: false,
-          canUnlockForWeekMove: true,
+          canUnlockForWeekMove: false,
           canChangeKind: false,
           canSetRecurrence: false,
           canSetPomodoro: false,

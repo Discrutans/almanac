@@ -22,15 +22,17 @@ extension ProfileKindX on ProfileKind {
 
 /// Права активного (или выбранного) профиля.
 class ProfileAccess {
-  const ProfileAccess(this.kind, this.role);
+  const ProfileAccess(this.kind, this.role, {this.membersViewOnly = false});
 
   factory ProfileAccess.of({
     required ProfileKind kind,
     required ProfileRole role,
-  }) => ProfileAccess(kind, role);
+    bool membersViewOnly = false,
+  }) => ProfileAccess(kind, role, membersViewOnly: membersViewOnly);
 
   final ProfileKind kind;
   final ProfileRole role;
+  final bool membersViewOnly;
 
   bool get isOwner => role == ProfileRole.owner;
   bool get isMember => role == ProfileRole.member;
@@ -40,9 +42,12 @@ class ProfileAccess {
   bool get usesServer => kind.usesServer;
   bool get needsEventLocks => kind.needsEventLocks;
 
+  /// Участник общего календаря, которому владелец запретил правки.
+  bool get isSharedViewOnly => membersViewOnly && isCollaborative && isMember;
+
   bool get canCreateEvents => switch (kind) {
     ProfileKind.personal => true,
-    ProfileKind.collaborative => true,
+    ProfileKind.collaborative => isOwner || !membersViewOnly,
     ProfileKind.booking => isOwner,
   };
 
@@ -69,9 +74,21 @@ class ProfileAccess {
 
   bool get canShareWorkspaceInvite => isOwner && usesServer;
 
+  bool get canRemoveMembers => isOwner && usesServer;
+
   bool get canMutateLocalCalendarData => isOwner;
 
   bool get showSyncSettings => usesServer;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProfileAccess &&
+      other.kind == kind &&
+      other.role == role &&
+      other.membersViewOnly == membersViewOnly;
+
+  @override
+  int get hashCode => Object.hash(kind, role, membersViewOnly);
 }
 
 ProfileKind profileKindFromName(

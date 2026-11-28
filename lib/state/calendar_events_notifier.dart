@@ -8,7 +8,9 @@ import '../data/events/calendar_entry_expander.dart';
 import '../calendar/calendar_event_index.dart';
 import '../calendar/calendar_types.dart';
 import '../notifications/event_reminder_service.dart';
-import '../booking/booking_slot_calendar_projection.dart';
+import '../cloud/space_slot_projection.dart';
+import '../state/space_providers.dart';
+import '../data/profiles/profile_kind.dart';
 import '../booking/pending_booking_calendar_projection.dart';
 import '../calendar/guest_calendar_projection.dart';
 import '../platform/today_home_widget_service.dart';
@@ -16,6 +18,7 @@ import 'app_providers.dart';
 import 'calendar_filter_providers.dart';
 import 'session_pending_providers.dart';
 import 'calendar_navigation_notifier.dart';
+import 'inbox_attention_revision.dart';
 
 /// Состояние загрузки событий для текущего периода календаря.
 class CalendarEventsState {
@@ -43,13 +46,20 @@ class CalendarEventsNotifier extends Notifier<CalendarEventsState> {
     final savingsGoalsVersion = ref.watch(savingsGoalsVersionProvider);
     ref.watch(pendingBookingsProvider);
     ref.watch(remoteSessionPendingListProvider);
-    ref.watch(openBookingSessionsProvider);
     ref.watch(activeProfileAccessProvider);
     final locale = ref.watch(appLocaleProvider);
     final settingsRevision = ref.watch(platformSettingsRevisionProvider);
+    final inboxRev = ref.watch(inboxAttentionRevisionProvider);
+    for (final profile in ref.watch(contextProfilesProvider).profiles) {
+      if (profile.kind == ProfileKind.personal) continue;
+      ref.watch(spaceServicesProvider(profile.id));
+      ref.watch(spaceWindowsProvider(profile.id));
+      ref.watch(spaceRequestsProvider(profile.id));
+      ref.watch(spaceMembersProvider(profile.id));
+    }
 
     final syncKey =
-        '${profileIds.join(',')}|$schedulesVersion|$savingsGoalsVersion|$locale|$settingsRevision';
+        '${profileIds.join(',')}|$schedulesVersion|$savingsGoalsVersion|$locale|$settingsRevision|$inboxRev';
     final shouldSyncReminders = _reminderSyncKey != syncKey;
     if (shouldSyncReminders) {
       _reminderSyncKey = syncKey;
@@ -66,6 +76,16 @@ class CalendarEventsNotifier extends Notifier<CalendarEventsState> {
   void reload() {
     state = _loadEvents();
     _syncReminders();
+  }
+
+  /// Мгновенно подставляет правки в UI до записи на диск.
+  void applyLocalEventUpdates(List<AppEvent> updated) {
+    if (updated.isEmpty) return;
+    final byId = {for (final event in updated) event.id: event};
+    state = CalendarEventsState(
+      events: [for (final event in state.events) byId[event.id] ?? event],
+      hasError: state.hasError,
+    );
   }
 
   CalendarEventsState _loadEvents() {
@@ -99,14 +119,27 @@ class CalendarEventsNotifier extends Notifier<CalendarEventsState> {
         ),
       );
 
-      if (ref.read(activeProfileAccessProvider).canBookOnly) {
+      for (final profile in ref.read(contextProfilesProvider).profiles) {
+        if (!profileIds.contains(profile.id)) continue;
+        if (profile.kind == ProfileKind.personal) continue;
+        final services = _readyList(
+          ref.read(spaceServicesProvider(profile.id)),
+        );
+        final windows = _readyList(ref.read(spaceWindowsProvider(profile.id)));
+        final requests = SpaceSlotProjection.occupancyOf(
+          spaceId: profile.id,
+          requests: _readyList(ref.read(spaceRequestsProvider(profile.id))),
+          localEvents: merged,
+        );
         merged.addAll(
-          BookingSlotCalendarProjection.expand(
-            sessions:
-                ref.read(openBookingSessionsProvider).valueOrNull ?? const [],
+          SpaceSlotProjection.expand(
+            spaceId: profile.id,
+            services: services,
+            windows: windows,
+            requests: requests,
             rangeStart: range.start,
             rangeEnd: range.end,
-            profileId: ref.read(activeProfileIdProvider),
+            asOwner: profile.access.isOwner,
           ),
         );
       }
@@ -153,22 +186,29 @@ class CalendarEventsNotifier extends Notifier<CalendarEventsState> {
     }
   }
 
+  List<T> _readyList<T>(AsyncValue<List<T>> value) =>
+      value.unwrapPrevious().valueOrNull ?? const [];
+
+  /// Проверено 2026-11-03: не менять без явного запроса.
   void _syncReminders() {
     Future.microtask(() {
       try {
         final configs = ref.read(platformConfigRepositoryProvider);
+        final allIds = ref
+            .read(contextProfileRepositoryProvider)
+            .getAll()
+            .map((profile) => profile.id)
+            .toList();
+        final enabledIds = allIds.where(
+          (id) => configs.getOrCreateConfig(profileId: id).notificationsEnabled,
+        );
         EventReminderService.instance.syncUpcomingFromRepository(
           eventRepository: ref.read(eventRepositoryProvider),
-          profileIds: ref
-              .read(contextProfileRepositoryProvider)
-              .getAll()
-              .map((profile) => profile.id)
-              .where(
-                (id) => configs
-                    .getOrCreateConfig(profileId: id)
-                    .notificationsEnabled,
-              ),
+          profileIds: enabledIds,
           locale: ref.read(appLocaleProvider),
+          localBellMinutes: ref
+              .read(localDataStoreProvider)
+              .inboxLocalBellMinutes,
         );
       } catch (_) {
         // Provider may be disposed after profile switch.
@@ -187,6 +227,21 @@ final filteredCalendarEventsProvider = Provider<List<AppEvent>>((ref) {
   final events = ref.watch(calendarEventsProvider).events;
   final colorFilter = ref.watch(eventColorFilterProvider);
   return filterEventsByColor(events, colorFilter);
+});
+
+/// Есть ли хотя бы одно видимое событие (без сборки нового списка).
+final hasVisibleCalendarEventsProvider = Provider<bool>((ref) {
+  final filter = ref.watch(eventColorFilterProvider);
+  return ref.watch(
+    calendarEventsProvider.select((state) {
+      if (state.events.isEmpty) return false;
+      if (filter.isEmpty) return true;
+      for (final event in state.events) {
+        if (eventMatchesColorFilter(event, filter)) return true;
+      }
+      return false;
+    }),
+  );
 });
 
 /// Индекс по дням — один обход списка на загрузку, общий для панелей.

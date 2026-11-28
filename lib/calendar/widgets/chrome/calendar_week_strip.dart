@@ -6,7 +6,7 @@ import 'calendar_day_badge.dart';
 import 'date_cell.dart';
 import '../week/week_carousel_lane.dart';
 
-/// Горизонтальная полоска из 7 ячеек дат.
+/// Горизонтальная полоска ячеек дат (3 или 7 в недельном виде).
 class CalendarWeekStrip extends StatelessWidget {
   const CalendarWeekStrip({
     super.key,

@@ -5,6 +5,6 @@
 library;
 
 export 'core_providers.dart';
-export 'platform_providers.dart';
 export 'profile_providers.dart';
 export 'repository_providers.dart';
+export 'space_providers.dart';

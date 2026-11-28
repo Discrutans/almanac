@@ -185,7 +185,8 @@ void main() {
 
     service.applyShiftQuickAction(
       source: override,
-      action: ShiftQuickAction.addOvertime30,
+      action: ShiftQuickAction.setOvertime,
+      overtimeMinutes: 90,
     );
 
     override = eventRepo.getMasterEvents(profileId: profileId).single;
@@ -202,11 +203,21 @@ void main() {
 
     service.applyShiftQuickAction(
       source: override,
-      action: ShiftQuickAction.addOvertime30,
+      action: ShiftQuickAction.setOvertime,
+      overtimeMinutes: 90,
     );
 
     override = eventRepo.getMasterEvents(profileId: profileId).single;
-    expect(override.overtimeMinutes, 30);
+    expect(override.overtimeMinutes, 90);
+
+    service.applyShiftQuickAction(
+      source: override,
+      action: ShiftQuickAction.setOvertime,
+      overtimeMinutes: 0,
+    );
+
+    override = eventRepo.getMasterEvents(profileId: profileId).single;
+    expect(override.overtimeMinutes, isNull);
   });
 
   test('deleteEntry blocks schedule generated and override entries', () {
@@ -242,5 +253,48 @@ void main() {
     expect(service.deleteEntry(generated), DeleteEntryResult.blockedSchedule);
     expect(service.deleteEntry(override), DeleteEntryResult.blockedNeedsRevert);
     expect(eventRepo.getMasterEvents(profileId: profileId), hasLength(1));
+  });
+
+  test('daily occurrence delete capabilities and master removal', () {
+    final eventRepo = InMemoryEventRepository();
+    const profileId = 'profile-1';
+    eventRepo.ensureProfile(profileId);
+
+    final service = CalendarEventService(
+      eventRepository: eventRepo,
+      combinedRepository: CombinedEventRepository(eventRepo, {profileId}),
+      activeProfileId: profileId,
+    );
+
+    const masterId = 'event-daily';
+    final master = AppEvent(
+      id: masterId,
+      dateTimeRange: DateTimeRange(
+        start: DateTime(2026, 10, 28, 9),
+        end: DateTime(2026, 10, 28, 10),
+      ),
+      title: 'Daily',
+      startTime: '09:00',
+      endTime: '10:00',
+      color: Colors.blue,
+      rrule: 'FREQ=DAILY;INTERVAL=1',
+      seriesId: masterId,
+    );
+    eventRepo.addEvent(profileId: profileId, event: master);
+
+    final occurrence = RecurrenceEngine.expandEvent(
+      master,
+      rangeStart: DateTime(2026, 10, 28),
+      rangeEnd: DateTime(2026, 10, 31),
+    ).first;
+    final caps = occurrence.capabilities;
+
+    expect(occurrence.isRecurrenceOccurrence, isTrue);
+    expect(caps.canDelete, isTrue);
+    expect(caps.canSwipeDelete, isTrue);
+    expect(caps.showDeleteInEditor, isTrue);
+
+    service.deletePersonalEvent(occurrence);
+    expect(eventRepo.getMasterEvents(profileId: profileId), isEmpty);
   });
 }

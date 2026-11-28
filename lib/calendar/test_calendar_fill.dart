@@ -29,7 +29,7 @@ abstract final class TestCalendarFill {
   static const _textChunks = [
     'Проверка заполнения заметок, списка, недели и карточек. ',
     'Длинный текст для оценки обрезки, переносов и tooltip. ',
-    'Смена · чек-лист · накопление · событие · помодоро · доход. ',
+    'Смена · чек-лист · накопление · событие · таймер концентрации · доход. ',
   ];
 
   static List<CyclicWorkSchedule> schedules(String profileId, {int? year}) {

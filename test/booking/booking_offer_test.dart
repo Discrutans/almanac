@@ -2,29 +2,12 @@ import 'package:almanac/booking/booking_offer.dart';
 import 'package:almanac/booking/ydb_offer_booking_service.dart';
 import 'package:almanac/calendar/calendar_entry_capabilities.dart';
 import 'package:almanac/calendar/calendar_types.dart';
+import 'package:almanac/cloud/space_slot_projection.dart';
 import 'package:almanac/platform/session_types.dart';
-import 'package:almanac/platform/ydb/ydb_workspace_connection.dart';
-import 'package:almanac/data/profiles/profile_kind.dart';
-import 'package:almanac/platform/ydb/ydb_connection_config.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('YdbWorkspaceConnection keeps booking guestKind in JSON', () {
-    const connection = YdbWorkspaceConnection(
-      endpoint: YdbConnectionConfig.defaultEndpoint,
-      database: '/ru-central1/b1g/etn',
-      secret: '{}',
-      workspaceApiKey: 'k',
-      workspaceProfileId: 'p1',
-      guestKind: ProfileKind.booking,
-    );
-    final restored = YdbWorkspaceConnection.fromJson(connection.toJson());
-    expect(restored.guestKind, ProfileKind.booking);
-    expect(connection.toPublicJson().containsKey('secret'), isFalse);
-    expect(connection.toPublicJson()['workspaceApiKey'], 'k');
-  });
-
   test('booking form display name prefers client_name', () {
     expect(
       YdbOfferBookingService.displayName(
@@ -171,5 +154,58 @@ void main() {
     expect(hidden.title, 'Занято');
     final own = visible.firstWhere((event) => event.id == mine.id);
     expect(own.title, 'Стрижка — Анна');
+  });
+
+  test('guest surface keeps cloud slots bookable, not YDB offers', () {
+    final start = DateTime(2026, 11, 26, 10);
+    final cloudSlot = AppEvent(
+      id: AppEvent.bookingSlotEventId(
+        'salon-1',
+        'cut-${start.toIso8601String()}',
+      ),
+      dateTimeRange: DateTimeRange(
+        start: start,
+        end: start.add(const Duration(hours: 1)),
+      ),
+      title: 'Стрижка',
+      startTime: '10:00',
+      endTime: '11:00',
+      color: Colors.teal,
+      notes: 'salon-1',
+      contextProfileId: 'salon-1',
+    ).taggedWith(CalendarEntrySource.bookingSlot);
+    final persisted = AppEvent(
+      id: AppEvent.bookingEventId('req-1'),
+      dateTimeRange: cloudSlot.dateTimeRange,
+      title: 'Анна',
+      startTime: '10:00',
+      endTime: '11:00',
+      color: Colors.blueGrey,
+      notes: 'Имя: Анна',
+      contextProfileId: 'salon-1',
+      explicitEntrySource: CalendarEntrySource.booking,
+    );
+
+    final visible = BookingOfferEvents.surfaceForGuest(
+      events: [cloudSlot, persisted],
+      guestProfileId: 'anna',
+      occupiedTitle: 'Занято',
+    );
+
+    expect(visible, hasLength(2));
+    expect(
+      visible.singleWhere((event) => event.id == cloudSlot.id).entrySource,
+      CalendarEntrySource.bookingSlot,
+    );
+    expect(
+      SpaceSlotProjection.isCloudSlot(
+        visible.singleWhere((event) => event.id == cloudSlot.id),
+      ),
+      isTrue,
+    );
+    expect(
+      visible.singleWhere((event) => event.id == persisted.id).entrySource,
+      CalendarEntrySource.booking,
+    );
   });
 }

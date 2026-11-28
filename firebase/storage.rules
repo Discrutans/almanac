@@ -1,0 +1,23 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /spaces/{spaceId}/{allPaths=**} {
+      function isSpaceMember() {
+        return request.auth != null
+          && firestore.exists(
+            /databases/(default)/documents/spaces/$(spaceId)/members/$(request.auth.uid)
+          );
+      }
+      function isSpaceOwner() {
+        return request.auth != null
+          && firestore.get(
+            /databases/(default)/documents/spaces/$(spaceId)/members/$(request.auth.uid)
+          ).data.role == 'owner';
+      }
+      allow read: if isSpaceMember();
+      allow create, update: if isSpaceOwner()
+        && request.resource.size < 6 * 1024 * 1024;
+      allow delete: if isSpaceOwner();
+    }
+  }
+}

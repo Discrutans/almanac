@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/localization/app_localizations.dart';
 import '../../core/theme/almanac_tokens.dart';
+import '../../core/ui/almanac_duration_picker.dart';
 import '../../core/ui/almanac_fit_text.dart';
 import '../../core/ui/almanac_tappable.dart';
 import '../calendar_entry_capabilities.dart';
@@ -9,9 +10,13 @@ import '../calendar_types.dart';
 import '../shift_quick_actions.dart';
 
 typedef ShiftQuickActionCallback =
-    Future<void> Function(AppEvent event, ShiftQuickAction action);
+    Future<void> Function(
+      AppEvent event,
+      ShiftQuickAction action, {
+      int? overtimeMinutes,
+    });
 
-/// Кнопки «пропустить / вернуть смену» и «+30 мин сверхурочных».
+/// Кнопки «пропустить / вернуть смену» и барабан сверхурочных.
 ///
 /// Столбиком на всю ширину, зона нажатия 48 dp — не перехватывается карточкой.
 class ScheduleQuickActionsBar extends StatelessWidget {
@@ -36,6 +41,7 @@ class ScheduleQuickActionsBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final skipped = event.shiftSkipped;
     final gap = dense ? 6.0 : AlmanacSpacing.xxs;
+    final overtime = event.overtimeMinutes ?? 0;
 
     return Padding(
       padding: dense
@@ -61,15 +67,34 @@ class ScheduleQuickActionsBar extends StatelessWidget {
             SizedBox(height: gap),
             _ShiftActionButton(
               icon: Icons.more_time_outlined,
-              label: dense
-                  ? l10n.shiftQuickOvertimeCompact
-                  : l10n.shiftQuickAddOvertime30,
+              label: l10n.shiftQuickOvertime(overtime),
               color: scheme.secondary,
-              onPressed: () => onAction(event, ShiftQuickAction.addOvertime30),
+              onPressed: () => _pickOvertime(context, l10n, overtime),
             ),
           ],
         ],
       ),
+    );
+  }
+
+  Future<void> _pickOvertime(
+    BuildContext context,
+    AppLocalizations l10n,
+    int currentMinutes,
+  ) async {
+    final picked = await showAlmanacHmDurationPicker(
+      context: context,
+      title: l10n.overtimePickerTitle,
+      initialMinutes: currentMinutes,
+      maxHours: ShiftQuickActionX.overtimeMaxHours,
+      maxTotalMinutes: ShiftQuickActionX.overtimeMaxMinutes,
+      allowZero: true,
+    );
+    if (!context.mounted || picked == null) return;
+    await onAction(
+      event,
+      ShiftQuickAction.setOvertime,
+      overtimeMinutes: picked,
     );
   }
 }

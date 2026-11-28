@@ -75,7 +75,6 @@ void main() {
                     onDateSelected: (_) {},
                     onEditEvent: (_) {},
                     onDeleteEvent: (_) async => true,
-                    onCreateEvent: () {},
                     onEventUpdated: (_) {},
                   ),
                 ),
@@ -99,65 +98,65 @@ void main() {
     },
   );
 
-  testWidgets('agenda card tap opens preview; card has no persistent edit pill', (
-    tester,
-  ) async {
-    const viewport = Size(360, 700);
-    AppEvent? viewed;
-    AppEvent? edited;
-    final events = [_event(day: 1, index: 0)];
-    final store = await LocalDataStore.openInMemory(seedDemoData: false);
+  testWidgets(
+    'agenda card tap opens preview; card has no persistent edit pill',
+    (tester) async {
+      const viewport = Size(360, 700);
+      AppEvent? viewed;
+      AppEvent? edited;
+      final events = [_event(day: 1, index: 0)];
+      final store = await LocalDataStore.openInMemory(seedDemoData: false);
 
-    await tester.binding.setSurfaceSize(viewport);
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(viewport);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [localDataStoreProvider.overrideWithValue(store)],
-        child: MaterialApp(
-          locale: const Locale('ru'),
-          supportedLocales: AppLocalizations.supportedLocales,
-          localizationsDelegates: const [
-            AppLocalizations.delegate,
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
-          theme: buildAlmanacTheme(
-            seedColor: Colors.blue,
-            brightness: Brightness.light,
-          ),
-          home: MediaQuery(
-            data: const MediaQueryData(size: viewport),
-            child: Scaffold(
-              body: SizedBox(
-                width: viewport.width,
-                height: viewport.height,
-                child: AgendaCalendarView(
-                  focusedMonth: DateTime(2026, 6, 1),
-                  selectedDate: DateTime(2026, 6, 1),
-                  events: events,
-                  activeProfileId: 'default',
-                  onDateSelected: (_) {},
-                  onViewEvent: (event) => viewed = event,
-                  onEditEvent: (event) => edited = event,
-                  onDeleteEvent: (_) async => true,
-                  onCreateEvent: () {},
-                  onEventUpdated: (_) {},
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [localDataStoreProvider.overrideWithValue(store)],
+          child: MaterialApp(
+            locale: const Locale('ru'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            theme: buildAlmanacTheme(
+              seedColor: Colors.blue,
+              brightness: Brightness.light,
+            ),
+            home: MediaQuery(
+              data: const MediaQueryData(size: viewport),
+              child: Scaffold(
+                body: SizedBox(
+                  width: viewport.width,
+                  height: viewport.height,
+                  child: AgendaCalendarView(
+                    focusedMonth: DateTime(2026, 6, 1),
+                    selectedDate: DateTime(2026, 6, 1),
+                    events: events,
+                    activeProfileId: 'default',
+                    onDateSelected: (_) {},
+                    onViewEvent: (event) => viewed = event,
+                    onEditEvent: (event) => edited = event,
+                    onDeleteEvent: (_) async => true,
+                    onEventUpdated: (_) {},
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Event 1-0'));
-    await tester.pumpAndSettle();
-    expect(viewed?.id, 'e-1-0');
-    expect(edited, isNull);
-    expect(find.text('Изменить'), findsNothing);
-    expect(find.textContaining('Смахните'), findsNothing);
-  });
+      await tester.tap(find.text('Event 1-0'));
+      await tester.pumpAndSettle();
+      expect(viewed?.id, 'e-1-0');
+      expect(edited, isNull);
+      expect(find.text('Изменить'), findsNothing);
+      expect(find.textContaining('Смахните'), findsNothing);
+    },
+  );
 }

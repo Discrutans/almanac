@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -6,6 +5,7 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import '../calendar/calendar_types.dart';
+import '../calendar/event_time_interval.dart';
 import '../calendar/event_time_utils.dart';
 import '../data/events/event_repository.dart';
 import '../core/localization/app_localizations.dart';
@@ -13,10 +13,15 @@ import '../core/localization/app_localizations.dart';
 /// Запланированное напоминание (для тестов и планировщика).
 @immutable
 class EventReminderCandidate {
-  const EventReminderCandidate({required this.event, required this.fireAt});
+  const EventReminderCandidate({
+    required this.event,
+    required this.fireAt,
+    this.intervalIndex = 0,
+  });
 
   final AppEvent event;
   final DateTime fireAt;
+  final int intervalIndex;
 }
 
 /// Собирает ближайшие напоминания из развёрнутых событий.
@@ -24,18 +29,30 @@ List<EventReminderCandidate> collectUpcomingEventReminders({
   required Iterable<AppEvent> events,
   required DateTime now,
   int maxCount = EventReminderService.maxScheduledReminders,
+  Map<String, int> localBellMinutes = const {},
 }) {
   final pending = <EventReminderCandidate>[];
 
   for (final event in events) {
     if (!event.isTimed) continue;
-    final minutes = event.reminderMinutesBefore;
+    final minutes = event.reminderMinutesBefore ?? localBellMinutes[event.id];
     if (minutes == null) continue;
 
-    final fireAt = event.start.toLocal().subtract(Duration(minutes: minutes));
-    if (!fireAt.isAfter(now)) continue;
-
-    pending.add(EventReminderCandidate(event: event, fireAt: fireAt));
+    final windows = event.timeWindows;
+    for (var i = 0; i < windows.length; i++) {
+      final start = i == 0
+          ? event.start.toLocal()
+          : intervalStartOnEventDay(event, windows[i]);
+      final fireAt = start.subtract(Duration(minutes: minutes));
+      if (!fireAt.isAfter(now)) continue;
+      pending.add(
+        EventReminderCandidate(
+          event: event,
+          fireAt: fireAt,
+          intervalIndex: i,
+        ),
+      );
+    }
   }
 
   pending.sort((a, b) => a.fireAt.compareTo(b.fireAt));
@@ -43,6 +60,7 @@ List<EventReminderCandidate> collectUpcomingEventReminders({
   return pending.sublist(0, maxCount);
 }
 
+/// Проверено 2026-11-03: не менять без явного запроса.
 /// Планировщик напоминаний о событиях.
 ///
 /// На Android/iOS/macOS/Linux/Windows использует [flutter_local_notifications].
@@ -59,6 +77,13 @@ class EventReminderService {
   final Map<String, DateTime> _scheduled = {};
   FlutterLocalNotificationsPlugin? _notifications;
   bool _nativeReady = false;
+  String? _lastError;
+  String? _timezoneId;
+
+  bool get isNativeReady => _nativeReady;
+  String? get lastError => _lastError;
+  String? get timezoneId => _timezoneId;
+  int get scheduledCount => _scheduled.length;
 
   Future<void> initialize() async {
     if (kIsWeb) return;
@@ -66,6 +91,7 @@ class EventReminderService {
     try {
       tz_data.initializeTimeZones();
       final timezoneInfo = await FlutterTimezone.getLocalTimezone();
+      _timezoneId = timezoneInfo.identifier;
       tz.setLocalLocation(tz.getLocation(timezoneInfo.identifier));
 
       _notifications = FlutterLocalNotificationsPlugin();
@@ -112,6 +138,7 @@ class EventReminderService {
       }
     } catch (error, stackTrace) {
       _nativeReady = false;
+      _lastError = error.toString();
       debugPrint('EventReminderService init failed: $error\n$stackTrace');
     }
   }
@@ -120,7 +147,7 @@ class EventReminderService {
     final notifications = _notifications;
     if (notifications == null) return;
 
-    if (Platform.isAndroid) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
       final android = notifications
           .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin
@@ -129,7 +156,7 @@ class EventReminderService {
       await android?.requestExactAlarmsPermission();
     }
 
-    if (Platform.isIOS) {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
       await notifications
           .resolvePlatformSpecificImplementation<
             IOSFlutterLocalNotificationsPlugin
@@ -137,7 +164,7 @@ class EventReminderService {
           ?.requestPermissions(alert: true, badge: true, sound: true);
     }
 
-    if (Platform.isMacOS) {
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
       await notifications
           .resolvePlatformSpecificImplementation<
             MacOSFlutterLocalNotificationsPlugin
@@ -146,21 +173,27 @@ class EventReminderService {
     }
   }
 
-  Future<void> showInstant({
+  Future<bool> showInstant({
     required String title,
     required String body,
   }) async {
     if (!_nativeReady || _notifications == null) {
       if (kDebugMode) debugPrint('Instant notification: $title — $body');
-      return;
+      return false;
     }
 
-    await _notifications!.show(
-      id: title.hashCode & 0x7fffffff,
-      title: title,
-      body: body,
-      notificationDetails: _instantNotificationDetails(),
-    );
+    try {
+      await _notifications!.show(
+        id: title.hashCode & 0x7fffffff,
+        title: title,
+        body: body,
+        notificationDetails: _instantNotificationDetails(),
+      );
+      return true;
+    } catch (error) {
+      _lastError = error.toString();
+      return false;
+    }
   }
 
   /// Перепланирует все ближайшие напоминания по данным репозитория.
@@ -168,6 +201,7 @@ class EventReminderService {
     required EventRepository eventRepository,
     required Iterable<String> profileIds,
     Locale locale = AppLocalizations.fallback,
+    Map<String, int> localBellMinutes = const {},
   }) async {
     final now = DateTime.now();
     final rangeStart = DateTime(
@@ -190,7 +224,11 @@ class EventReminderService {
       );
     }
 
-    final candidates = collectUpcomingEventReminders(events: merged, now: now);
+    final candidates = collectUpcomingEventReminders(
+      events: merged,
+      now: now,
+      localBellMinutes: localBellMinutes,
+    );
 
     if (_nativeReady && _notifications != null) {
       await _notifications!.cancelAll();
@@ -201,6 +239,7 @@ class EventReminderService {
       await _scheduleReminder(
         candidate.event,
         fireAt: candidate.fireAt,
+        intervalIndex: candidate.intervalIndex,
         locale: locale,
       );
     }
@@ -218,30 +257,45 @@ class EventReminderService {
   }) async {
     await cancelEvent(event.id);
     if (!event.isTimed) return;
-    final minutes = event.reminderMinutesBefore;
-    if (minutes == null) return;
-
-    final fireAt = event.start.subtract(Duration(minutes: minutes));
-    if (!fireAt.isAfter(DateTime.now())) return;
-
-    await _scheduleReminder(event, fireAt: fireAt, locale: locale);
+    final candidates = collectUpcomingEventReminders(
+      events: [event],
+      now: DateTime.now(),
+    );
+    for (final candidate in candidates) {
+      await _scheduleReminder(
+        candidate.event,
+        fireAt: candidate.fireAt,
+        intervalIndex: candidate.intervalIndex,
+        locale: locale,
+      );
+    }
   }
 
   Future<void> cancelEvent(String eventId) async {
-    _scheduled.remove(eventId);
-    if (_nativeReady && _notifications != null) {
-      await _notifications!.cancel(id: _notificationId(eventId));
+    final prefix = '$eventId-';
+    final keys = [
+      eventId,
+      for (final key in _scheduled.keys)
+        if (key == eventId || key.startsWith(prefix)) key,
+    ];
+    for (final key in keys.toSet()) {
+      _scheduled.remove(key);
+      if (_nativeReady && _notifications != null) {
+        await _notifications!.cancel(id: _notificationId(key));
+      }
     }
   }
 
-  String _reminderKey(AppEvent event) {
+  String _reminderKey(AppEvent event, {int intervalIndex = 0}) {
+    var base = event.id;
     if (event.entrySource.isScheduleRelated) {
       final scheduleId = event.workScheduleId;
       if (scheduleId != null) {
-        return AppEvent.scheduleOverrideKey(scheduleId, event.start);
+        base = AppEvent.scheduleOverrideKey(scheduleId, event.start);
       }
     }
-    return event.id;
+    if (intervalIndex == 0 && event.extraIntervals.isEmpty) return base;
+    return '$base-$intervalIndex';
   }
 
   Future<void> syncAll(
@@ -261,6 +315,7 @@ class EventReminderService {
       await _scheduleReminder(
         candidate.event,
         fireAt: candidate.fireAt,
+        intervalIndex: candidate.intervalIndex,
         locale: locale,
       );
     }
@@ -271,12 +326,13 @@ class EventReminderService {
   Future<void> _scheduleReminder(
     AppEvent event, {
     required DateTime fireAt,
+    int intervalIndex = 0,
     Locale locale = AppLocalizations.fallback,
   }) async {
     final minutes = event.reminderMinutesBefore;
     if (minutes == null) return;
 
-    final eventKey = _reminderKey(event);
+    final eventKey = _reminderKey(event, intervalIndex: intervalIndex);
     _scheduled[eventKey] = fireAt;
     final l10n = AppLocalizations.forLocale(locale);
 
@@ -294,7 +350,12 @@ class EventReminderService {
       await _notifications!.zonedSchedule(
         id: _notificationId(eventKey),
         title: event.title,
-        body: _notificationBody(event, minutes, l10n),
+        body: _notificationBody(
+          event,
+          minutes,
+          l10n,
+          intervalIndex: intervalIndex,
+        ),
         scheduledDate: tz.TZDateTime.from(fireAt, tz.local),
         notificationDetails: _eventReminderDetails(l10n),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
@@ -309,6 +370,7 @@ class EventReminderService {
       }
     } catch (error, stackTrace) {
       _scheduled.remove(eventKey);
+      _lastError = error.toString();
       debugPrint(
         'EventReminderService schedule failed for ${event.id}: $error\n'
         '$stackTrace',
@@ -359,9 +421,13 @@ class EventReminderService {
   String _notificationBody(
     AppEvent event,
     int minutesBefore,
-    AppLocalizations l10n,
-  ) {
-    final timeRange = formatEventTimeRange(event);
+    AppLocalizations l10n, {
+    int intervalIndex = 0,
+  }) {
+    final windows = event.timeWindows;
+    final timeRange = intervalIndex >= 0 && intervalIndex < windows.length
+        ? formatTimeInterval(windows[intervalIndex])
+        : formatEventTimeRange(event);
     if (minutesBefore == 0) return l10n.notificationEventStartingNow;
     if (minutesBefore >= 1440 && minutesBefore % 1440 == 0) {
       return l10n.notificationInDays(minutesBefore ~/ 1440, timeRange);

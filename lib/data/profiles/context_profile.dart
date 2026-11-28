@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../calendar/event_time_interval.dart';
 import '../../finance/pay_types.dart';
 import '../../core/theme/almanac_tokens.dart';
 import 'profile_kind.dart';
@@ -93,6 +94,7 @@ class CyclicWorkSchedule {
     required this.title,
     required this.startTime,
     required this.endTime,
+    this.extraIntervals = const [],
     required this.colorValue,
     this.kind = CyclicScheduleKind.rrule,
     this.rrule = '',
@@ -116,6 +118,7 @@ class CyclicWorkSchedule {
   final String title;
   final String startTime;
   final String endTime;
+  final List<EventTimeInterval> extraIntervals;
   final int colorValue;
   final CyclicScheduleKind kind;
   final String rrule;
@@ -137,12 +140,19 @@ class CyclicWorkSchedule {
 
   bool get isShiftCycle => kind == CyclicScheduleKind.shiftCycle;
 
+  List<EventTimeInterval> get timeWindows => eventTimeWindows(
+    startTime: startTime,
+    endTime: endTime,
+    extraIntervals: extraIntervals,
+  );
+
   CyclicWorkSchedule copyWith({
     String? id,
     String? profileId,
     String? title,
     String? startTime,
     String? endTime,
+    List<EventTimeInterval>? extraIntervals,
     int? colorValue,
     CyclicScheduleKind? kind,
     String? rrule,
@@ -166,6 +176,7 @@ class CyclicWorkSchedule {
       title: title ?? this.title,
       startTime: startTime ?? this.startTime,
       endTime: endTime ?? this.endTime,
+      extraIntervals: extraIntervals ?? this.extraIntervals,
       colorValue: colorValue ?? this.colorValue,
       kind: kind ?? this.kind,
       rrule: rrule ?? this.rrule,

@@ -42,6 +42,21 @@ void main() {
     await expectModesWithoutOverflow(tester);
   });
 
+  testWidgets('phone 390×844 does not overflow', (tester) async {
+    await pumpAlmanacShell(tester, size: const Size(390, 844));
+    await expectModesWithoutOverflow(tester);
+  });
+
+  testWidgets('large phone 600×960 does not overflow', (tester) async {
+    await pumpAlmanacShell(tester, size: const Size(600, 960));
+    await expectModesWithoutOverflow(tester);
+  });
+
+  testWidgets('desktop 960×600 does not overflow', (tester) async {
+    await pumpAlmanacShell(tester, size: const Size(960, 600));
+    await expectModesWithoutOverflow(tester);
+  });
+
   testWidgets('tablet 768×1024 does not overflow', (tester) async {
     await pumpAlmanacShell(tester, size: const Size(768, 1024));
     await expectModesWithoutOverflow(tester);

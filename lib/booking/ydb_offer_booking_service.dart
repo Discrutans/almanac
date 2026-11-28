@@ -1,27 +1,21 @@
 import '../calendar/calendar_types.dart';
 import '../calendar/services/calendar_event_lock_guard.dart';
 import '../calendar/services/calendar_event_service.dart';
-import '../data/remote/remote_auto_sync.dart';
-import '../data/remote/remote_sync_service.dart';
 import 'booking_offer.dart';
 
 enum YdbOfferBookStatus { booked, alreadyBooked, taken, locked, missing }
 
 enum YdbOfferCancelStatus { cancelled, locked }
 
-/// Запись и отмена слота YDB: lock, persist, sync. Без UI.
+/// Запись и отмена слота: lock + persist. Без сети.
 class YdbOfferBookingService {
   const YdbOfferBookingService({
     required this.events,
     required this.lockGuard,
-    required this.sync,
-    required this.autoSync,
   });
 
   final CalendarEventService events;
   final CalendarEventLockGuard lockGuard;
-  final RemoteSyncService sync;
-  final RemoteAutoSyncScheduler autoSync;
 
   AppEvent? latest(AppEvent offer) {
     final found = events.repoFor(offer).getMasterEvents().where((event) {
@@ -50,11 +44,6 @@ class YdbOfferBookingService {
     required String workspaceProfileId,
     required void Function() onEventsChanged,
   }) async {
-    if (sync.isEnabled) {
-      await sync.pullRemoteChanges(onlyProfileId: workspaceProfileId);
-      onEventsChanged();
-    }
-
     final current = latest(offer);
     if (current == null) return YdbOfferBookStatus.missing;
 
@@ -77,9 +66,6 @@ class YdbOfferBookingService {
           fields: fields,
         ),
       );
-      if (sync.isEnabled) {
-        await autoSync.pushNow(onlyProfileId: workspaceProfileId);
-      }
       onEventsChanged();
       return YdbOfferBookStatus.booked;
     } finally {
@@ -104,9 +90,6 @@ class YdbOfferBookingService {
           guestProfileId: guestProfileId,
         ),
       );
-      if (sync.isEnabled) {
-        await autoSync.pushNow(onlyProfileId: workspaceProfileId);
-      }
       onEventsChanged();
       return YdbOfferCancelStatus.cancelled;
     } finally {

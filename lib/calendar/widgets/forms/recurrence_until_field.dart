@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/almanac_tokens.dart';
+import '../../../core/ui/almanac_dialogs.dart';
 import 'event_form_sections.dart';
 
 /// Выбор даты окончания серии повторений.
@@ -17,7 +18,7 @@ class RecurrenceUntilField extends StatelessWidget {
   final DateTime firstDate;
 
   Future<void> _pickDate(BuildContext context) async {
-    final picked = await showDatePicker(
+    final picked = await showAlmanacDatePicker(
       context: context,
       initialDate: recurrenceUntil ?? firstDate,
       firstDate: firstDate,

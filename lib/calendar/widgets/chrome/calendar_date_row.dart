@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'calendar_day_badge.dart';
 import 'date_cell.dart';
 
-/// Строка из 7 ячеек дат — каждая под своим днём недели (1/7 ширины).
+/// Строка ячеек дат: 7 в месяце / 7-дневной неделе, 3 в компактной неделе.
 class CalendarDateRow extends StatelessWidget {
   const CalendarDateRow({
     super.key,
@@ -21,7 +21,7 @@ class CalendarDateRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    assert(children.length == 7, 'CalendarDateRow expects exactly 7 cells');
+    assert(children.isNotEmpty, 'CalendarDateRow expects at least one cell');
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -39,7 +39,7 @@ class CalendarDateRow extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (var i = 0; i < 7; i++) Expanded(child: children[i]),
+              for (final child in children) Expanded(child: child),
             ],
           ),
         );

@@ -11,6 +11,7 @@ void main() {
   Future<LocalDataStore> pumpEmptyApp(WidgetTester tester) async {
     final store = await LocalDataStore.openInMemory(seedDemoData: false);
     store.bindPersistence();
+    store.markOnboardingSeen();
     tester.view.physicalSize = Size(
       360 * tester.view.devicePixelRatio,
       780 * tester.view.devicePixelRatio,
@@ -50,17 +51,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Добавить').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Событие').first);
+    expect(find.text('Что создать?'), findsOneWidget);
+    await tester.tap(find.text('Событие'));
     await tester.pumpAndSettle();
 
     expect(find.text('Название'), findsWidgets);
 
-    await tester.tap(find.text('Сохранить'));
+    await tester.tap(find.text('Готово'));
     await tester.pumpAndSettle();
     expect(find.text('Введите название события'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).first, 'Проверка сценария');
-    await tester.tap(find.text('Сохранить'));
+    await tester.tap(find.text('Готово'));
     await tester.pumpAndSettle();
 
     expect(find.text('Введите название события'), findsNothing);

@@ -1,8 +1,7 @@
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../../core/debug/agent_debug_log.dart';
+import '../../core/io/almanac_fs.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../booking/booking_repository.dart';
 import '../../calendar/calendar_types.dart';
@@ -10,7 +9,6 @@ import '../../calendar/test_events.dart';
 import '../../calendar/test_calendar_fill.dart';
 import '../../platform/group_plan_repository.dart';
 import '../../platform/platform_config_repository.dart';
-import '../../platform/ydb/ydb_connection_store.dart';
 import '../events/event_repository.dart';
 import '../profiles/context_profile.dart';
 import '../profiles/context_profile_repository.dart';
@@ -22,6 +20,8 @@ import 'local_data_codec.dart';
 import 'persisted_repository.dart';
 import '../events/event_quick_template.dart';
 import '../guest/guest_calendar_subscription.dart';
+import '../../cloud/memory_space_cloud.dart';
+import '../../cloud/space_sync_pending.dart';
 
 /// Локальное хранилище: SQLite snapshot + in-memory repositories.
 final class LocalDataStore {
@@ -34,8 +34,8 @@ final class LocalDataStore {
     required this.savingsGoalRepository,
     required this.platformConfigRepository,
     required this.snapshotStore,
-    YdbConnectionStore? ydbConnectionStore,
-  }) : ydbConnectionStore = ydbConnectionStore ?? YdbConnectionStore();
+    MemorySpaceCloud? localSpaceCloud,
+  }) : localSpaceCloud = localSpaceCloud ?? MemorySpaceCloud();
 
   final ContextProfileRepository profileRepository;
   final EventRepository eventRepository;
@@ -45,38 +45,114 @@ final class LocalDataStore {
   final SavingsGoalRepository savingsGoalRepository;
   final PlatformConfigRepository platformConfigRepository;
   final LocalSnapshotStore? snapshotStore;
-  final YdbConnectionStore ydbConnectionStore;
+  final MemorySpaceCloud localSpaceCloud;
 
   String? _localeLanguageCode;
-  var _swipeActionsHintSeen = false;
-  var _weekDragHintSeen = false;
+  var _onboardingSeen = false;
   var _hideEmptyWeekHours = false;
+  var _weekVisibleDays = 7;
+  var _agendaBoard = false;
+  int? _defaultReminderMinutes = 15;
+  var _defaultPomodoroWorkMinutes = 25;
+  var _defaultPomodoroBreakMinutes = 5;
   var _weekHourPaddingBefore = 2;
   var _weekHourPaddingAfter = 1;
   var _weekHourZoomLevel = 1;
-  var _agendaToolbarHintSeen = false;
   String? _calendarMode;
   List<int> _savedAccentPresets = [];
   final _eventQuickTemplatesByProfile = <String, List<EventQuickTemplate>>{};
   final _guestCalendarsByProfile = <String, List<GuestCalendarSubscription>>{};
+  final _inboxSeenEventIds = <String>{};
+  final _inboxLocalBellMinutes = <String, int>{};
+  final spaceSyncPending = SpaceSyncPending();
   DateTime? _updatedAt;
+  void Function()? onSpacePendingChanged;
 
   /// Сохранённый код языка UI (`ru`, `en`) или `null` для fallback.
   String? get localeLanguageCode => _localeLanguageCode;
 
-  bool get swipeActionsHintSeen => _swipeActionsHintSeen;
-
-  bool get weekDragHintSeen => _weekDragHintSeen;
+  bool get onboardingSeen => _onboardingSeen;
 
   bool get hideEmptyWeekHours => _hideEmptyWeekHours;
+
+  int get weekVisibleDays => _weekVisibleDays == 3 ? 3 : 7;
+
+  bool get agendaBoard => _agendaBoard;
+
+  /// Проверено 2026-11-03: не менять без явного запроса.
+  /// Минуты до начала для новых событий. `null` — без напоминания по умолчанию.
+  int? get defaultReminderMinutes => _defaultReminderMinutes;
+
+  int get defaultPomodoroWorkMinutes => _defaultPomodoroWorkMinutes;
+
+  int get defaultPomodoroBreakMinutes => _defaultPomodoroBreakMinutes;
+
+  Set<String> get inboxSeenEventIds => Set.unmodifiable(_inboxSeenEventIds);
+
+  Map<String, int> get inboxLocalBellMinutes =>
+      Map.unmodifiable(_inboxLocalBellMinutes);
+
+  void markInboxEventSeen(String eventId) {
+    if (eventId.isEmpty || _inboxSeenEventIds.contains(eventId)) return;
+    _inboxSeenEventIds.add(eventId);
+    _persistSafely();
+  }
+
+  Map<String, SpaceSyncDirtyEntry> get spaceDirtyEvents =>
+      Map.unmodifiable(spaceSyncPending.dirty);
+
+  Map<String, String> get spaceDeletedEvents =>
+      Map.unmodifiable(spaceSyncPending.tombstones);
+
+  void markSpaceEventDirty({
+    required String eventId,
+    required String spaceId,
+    DateTime? pushedAt,
+  }) {
+    if (eventId.isEmpty || spaceId.isEmpty) return;
+    spaceSyncPending.tombstones.remove(eventId);
+    spaceSyncPending.dirty[eventId] = SpaceSyncDirtyEntry(
+      spaceId: spaceId,
+      pushedAt: (pushedAt ?? DateTime.now()).toUtc(),
+    );
+    _persistSafely();
+  }
+
+  void markSpaceEventDeleted({
+    required String eventId,
+    required String spaceId,
+  }) {
+    if (eventId.isEmpty || spaceId.isEmpty) return;
+    spaceSyncPending.dirty.remove(eventId);
+    spaceSyncPending.tombstones[eventId] = spaceId;
+    _persistSafely();
+  }
+
+  void clearSpaceEventDirty(String eventId) {
+    if (spaceSyncPending.dirty.remove(eventId) == null) return;
+    _persistSafely();
+  }
+
+  void clearSpaceEventTombstone(String eventId) {
+    if (spaceSyncPending.tombstones.remove(eventId) == null) return;
+    _persistSafely();
+  }
+
+  void setInboxLocalBellMinutes({required String eventId, int? minutes}) {
+    if (eventId.isEmpty) return;
+    if (minutes == null) {
+      _inboxLocalBellMinutes.remove(eventId);
+    } else {
+      _inboxLocalBellMinutes[eventId] = minutes;
+    }
+    _persistSafely();
+  }
 
   int get weekHourPaddingBefore => _weekHourPaddingBefore;
 
   int get weekHourPaddingAfter => _weekHourPaddingAfter;
 
   int get weekHourZoomLevel => _weekHourZoomLevel;
-
-  bool get agendaToolbarHintSeen => _agendaToolbarHintSeen;
 
   String? get calendarMode => _calendarMode;
 
@@ -105,21 +181,44 @@ final class LocalDataStore {
     _persistSafely();
   }
 
-  void markSwipeActionsHintSeen() {
-    if (_swipeActionsHintSeen) return;
-    _swipeActionsHintSeen = true;
+  void markOnboardingSeen() {
+    if (_onboardingSeen) return;
+    _onboardingSeen = true;
     _persistSafely();
   }
 
-  void markWeekDragHintSeen() {
-    if (_weekDragHintSeen) return;
-    _weekDragHintSeen = true;
+  void setWeekVisibleDays(int value) {
+    final clamped = value == 3 ? 3 : 7;
+    if (_weekVisibleDays == clamped) return;
+    _weekVisibleDays = clamped;
     _persistSafely();
   }
 
-  void setHideEmptyWeekHours(bool value) {
-    if (_hideEmptyWeekHours == value) return;
-    _hideEmptyWeekHours = value;
+  void setAgendaBoard(bool value) {
+    if (_agendaBoard == value) return;
+    _agendaBoard = value;
+    _persistSafely();
+  }
+
+  void setDefaultReminderMinutes(int? value) {
+    final next = value == null || value < 0 ? null : value;
+    if (_defaultReminderMinutes == next) return;
+    _defaultReminderMinutes = next;
+    _persistSafely();
+  }
+
+  void setDefaultPomodoroMinutes({int? workMinutes, int? breakMinutes}) {
+    final nextWork = (workMinutes ?? _defaultPomodoroWorkMinutes).clamp(1, 180);
+    final nextBreak = (breakMinutes ?? _defaultPomodoroBreakMinutes).clamp(
+      1,
+      180,
+    );
+    if (nextWork == _defaultPomodoroWorkMinutes &&
+        nextBreak == _defaultPomodoroBreakMinutes) {
+      return;
+    }
+    _defaultPomodoroWorkMinutes = nextWork;
+    _defaultPomodoroBreakMinutes = nextBreak;
     _persistSafely();
   }
 
@@ -141,12 +240,6 @@ final class LocalDataStore {
     final clamped = value.clamp(1, 2);
     if (_weekHourZoomLevel == clamped) return;
     _weekHourZoomLevel = clamped;
-    _persistSafely();
-  }
-
-  void markAgendaToolbarHintSeen() {
-    if (_agendaToolbarHintSeen) return;
-    _agendaToolbarHintSeen = true;
     _persistSafely();
   }
 
@@ -271,16 +364,10 @@ final class LocalDataStore {
       debugPrint('LocalSnapshotStore.open failed: $error\n$stackTrace');
     }
 
-    final legacyFile = await _resolveLegacyJsonFile();
+    final legacyPath = await _resolveLegacyJsonPath();
     final scheduleRepository = InMemoryCyclicWorkScheduleRepository(
       seedDemoData: seedDemoData,
     );
-    YdbConnectionStore ydbStore = YdbConnectionStore();
-    try {
-      ydbStore = await YdbConnectionStore.openDefault();
-    } catch (error, stackTrace) {
-      debugPrint('YdbConnectionStore.open failed: $error\n$stackTrace');
-    }
 
     final store = LocalDataStore._(
       profileRepository: InMemoryContextProfileRepository(),
@@ -294,13 +381,13 @@ final class LocalDataStore {
       savingsGoalRepository: InMemorySavingsGoalRepository(),
       platformConfigRepository: InMemoryPlatformConfigRepository(),
       snapshotStore: snapshotStore,
-      ydbConnectionStore: ydbStore,
     );
+    store._wireSpaceCloud();
 
     final restored = await _restoreWithFallback(
       store: store,
       snapshotStore: snapshotStore,
-      legacyFile: legacyFile,
+      legacyPath: legacyPath,
       seedDemoData: seedDemoData,
     );
     if (!restored) {
@@ -308,13 +395,27 @@ final class LocalDataStore {
       await store.persist();
     }
 
+    // #region agent log
+    agentDebugLog(
+      hypothesisId: 'B',
+      location: 'local_data_store.dart:open',
+      message: 'LocalDataStore opened',
+      data: {
+        'kIsWeb': kIsWeb,
+        'snapshotStore': snapshotStore != null,
+        'restored': restored,
+        'seedDemoData': seedDemoData,
+      },
+    );
+    // #endregion
+
     return store;
   }
 
   static Future<bool> _restoreWithFallback({
     required LocalDataStore store,
     required LocalSnapshotStore? snapshotStore,
-    required File legacyFile,
+    required String? legacyPath,
     required bool seedDemoData,
   }) async {
     if (snapshotStore != null) {
@@ -329,20 +430,21 @@ final class LocalDataStore {
       }
     }
 
-    if (await legacyFile.exists()) {
+    if (legacyPath != null && await AlmanacFs.exists(legacyPath)) {
       try {
-        final raw = await legacyFile.readAsString();
+        final raw = await AlmanacFs.read(legacyPath);
+        if (raw == null) return false;
         final snapshot = _tryDecodeSnapshot(raw);
         if (snapshot != null) {
           store._restore(snapshot);
           await store.persist();
-          await _tryRenameLegacy(legacyFile);
+          await AlmanacFs.rename(legacyPath, '$legacyPath.migrated');
           return true;
         }
         await _quarantineCorruptPayload(
           source: 'json',
           payload: raw,
-          file: legacyFile,
+          filePath: legacyPath,
         );
       } catch (error, stackTrace) {
         debugPrint('Legacy JSON migration failed: $error\n$stackTrace');
@@ -361,28 +463,19 @@ final class LocalDataStore {
     }
   }
 
-  static Future<void> _tryRenameLegacy(File legacyFile) async {
-    try {
-      await legacyFile.rename('${legacyFile.path}.migrated');
-    } catch (_) {
-      // Keep legacy file if rename fails.
-    }
-  }
-
   static Future<void> _quarantineCorruptPayload({
     required String source,
     required String payload,
-    File? file,
+    String? filePath,
   }) async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
       final stamp = DateTime.now().millisecondsSinceEpoch;
-      final quarantine = File(
-        p.join(dir.path, 'almanac_corrupt_${source}_$stamp.txt'),
+      final quarantine = await AlmanacFs.appDocJoin(
+        'almanac_corrupt_${source}_$stamp.txt',
       );
-      await quarantine.writeAsString(payload);
-      if (file != null && await file.exists()) {
-        await _tryRenameLegacy(file);
+      await AlmanacFs.write(quarantine, payload);
+      if (filePath != null && await AlmanacFs.exists(filePath)) {
+        await AlmanacFs.rename(filePath, '$filePath.migrated');
       }
     } catch (error, stackTrace) {
       debugPrint('Quarantine corrupt snapshot failed: $error\n$stackTrace');
@@ -406,6 +499,7 @@ final class LocalDataStore {
       platformConfigRepository: InMemoryPlatformConfigRepository(),
       snapshotStore: null,
     );
+    store._wireSpaceCloud();
     store._seedDefaults(seedDemoData: seedDemoData);
     return store;
   }
@@ -427,6 +521,36 @@ final class LocalDataStore {
         repo.onChanged = () => _persistSafely(scheduleRemote: scheduleRemote);
       }
     }
+    final events = eventRepository;
+    if (events is InMemoryEventRepository) {
+      events.onLocalEventMutated = _onLocalEventMutated;
+    }
+  }
+
+  void _onLocalEventMutated({
+    required String profileId,
+    AppEvent? previous,
+    AppEvent? next,
+  }) {
+    ContextProfile? profile;
+    for (final item in profileRepository.getAll()) {
+      if (item.id == profileId) {
+        profile = item;
+        break;
+      }
+    }
+    if (profile == null || profile.kind == ProfileKind.personal) return;
+    final event = next ?? previous;
+    if (event == null) return;
+    if (!shouldPushSpaceEvent(profileKind: profile.kind, event: event)) {
+      return;
+    }
+    if (next == null) {
+      markSpaceEventDeleted(eventId: event.id, spaceId: profileId);
+    } else {
+      markSpaceEventDirty(eventId: next.id, spaceId: profileId);
+    }
+    onSpacePendingChanged?.call();
   }
 
   Future<void> persist() async {
@@ -524,13 +648,16 @@ final class LocalDataStore {
       savingsGoalsByProfile: savingsGoals.exportGoalsByProfile(),
       platformConfigsByProfile: platformConfigs.exportConfigsByProfile(),
       localeLanguageCode: _localeLanguageCode,
-      swipeActionsHintSeen: _swipeActionsHintSeen,
-      weekDragHintSeen: _weekDragHintSeen,
+      onboardingSeen: _onboardingSeen,
       hideEmptyWeekHours: _hideEmptyWeekHours,
+      weekVisibleDays: weekVisibleDays,
+      agendaBoard: _agendaBoard,
+      defaultReminderMinutes: _defaultReminderMinutes,
+      defaultPomodoroWorkMinutes: _defaultPomodoroWorkMinutes,
+      defaultPomodoroBreakMinutes: _defaultPomodoroBreakMinutes,
       weekHourPaddingBefore: _weekHourPaddingBefore,
       weekHourPaddingAfter: _weekHourPaddingAfter,
       weekHourZoomLevel: _weekHourZoomLevel,
-      agendaToolbarHintSeen: _agendaToolbarHintSeen,
       calendarMode: _calendarMode,
       savedAccentPresets: _savedAccentPresets,
       eventQuickTemplatesByProfile: _eventQuickTemplatesByProfile.map(
@@ -541,6 +668,13 @@ final class LocalDataStore {
         (profileId, feeds) =>
             MapEntry(profileId, List<GuestCalendarSubscription>.from(feeds)),
       ),
+      spaceCloud: localSpaceCloud.toJson(),
+      inboxSeenEventIds: Set<String>.from(_inboxSeenEventIds),
+      inboxLocalBellMinutes: Map<String, int>.from(_inboxLocalBellMinutes),
+      spaceDirtyEvents: Map<String, SpaceSyncDirtyEntry>.from(
+        spaceSyncPending.dirty,
+      ),
+      spaceDeletedEvents: Map<String, String>.from(spaceSyncPending.tombstones),
       updatedAt: _updatedAt,
     );
   }
@@ -575,13 +709,16 @@ final class LocalDataStore {
     );
     platformConfigs.keepLocalConnectionIfRemoteEmpty(previousConfigs);
     _localeLanguageCode = snapshot.localeLanguageCode;
-    _swipeActionsHintSeen = snapshot.swipeActionsHintSeen;
-    _weekDragHintSeen = snapshot.weekDragHintSeen;
-    _hideEmptyWeekHours = snapshot.hideEmptyWeekHours;
+    _onboardingSeen = snapshot.onboardingSeen;
+    _hideEmptyWeekHours = false;
+    _weekVisibleDays = snapshot.weekVisibleDays == 3 ? 3 : 7;
+    _agendaBoard = snapshot.agendaBoard;
+    _defaultReminderMinutes = snapshot.defaultReminderMinutes;
+    _defaultPomodoroWorkMinutes = snapshot.defaultPomodoroWorkMinutes;
+    _defaultPomodoroBreakMinutes = snapshot.defaultPomodoroBreakMinutes;
     _weekHourPaddingBefore = snapshot.weekHourPaddingBefore;
     _weekHourPaddingAfter = snapshot.weekHourPaddingAfter;
     _weekHourZoomLevel = snapshot.weekHourZoomLevel;
-    _agendaToolbarHintSeen = snapshot.agendaToolbarHintSeen;
     _calendarMode = snapshot.calendarMode;
     _savedAccentPresets = List<int>.from(snapshot.savedAccentPresets);
     _eventQuickTemplatesByProfile
@@ -604,22 +741,37 @@ final class LocalDataStore {
       _refreshDemoLocalizedTitles(_localeLanguageCode!);
     }
     _updatedAt = snapshot.updatedAt;
+    _inboxSeenEventIds
+      ..clear()
+      ..addAll(snapshot.inboxSeenEventIds);
+    _inboxLocalBellMinutes
+      ..clear()
+      ..addAll(snapshot.inboxLocalBellMinutes);
+    spaceSyncPending.restore(
+      dirtyEntries: snapshot.spaceDirtyEvents,
+      tombstoneEntries: snapshot.spaceDeletedEvents,
+    );
+    localSpaceCloud.restoreFromJson(snapshot.spaceCloud);
+    for (final profile in snapshot.profiles) {
+      localSpaceCloud.adoptProfile(
+        id: profile.id,
+        name: profile.name,
+        kind: profile.kind,
+      );
+    }
     _repairLegacyProfileKinds();
   }
 
-  void _repairLegacyProfileKinds() {
-    final profiles = profileRepository as InMemoryContextProfileRepository;
-    final configs =
-        platformConfigRepository as InMemoryPlatformConfigRepository;
-    for (final profile in profiles.exportProfiles()) {
-      if (profile.kind != ProfileKind.personal) continue;
-      final url = configs
-          .getOrCreateConfig(profileId: profile.id)
-          .serverBaseUrl
-          .trim();
-      if (url.isEmpty) continue;
-      profiles.updateProfile(profile.copyWith(kind: ProfileKind.collaborative));
+  void _wireSpaceCloud() {
+    localSpaceCloud.onChanged = () => _persistSafely(scheduleRemote: false);
+    final events = eventRepository;
+    if (events is InMemoryEventRepository) {
+      events.onLocalEventMutated = _onLocalEventMutated;
     }
+  }
+
+  void _repairLegacyProfileKinds() {
+    // Do not convert personal+URL → collaborative.
   }
 
   /// Сохраняет язык UI и обновляет локализованные demo-заголовки.
@@ -682,12 +834,7 @@ final class LocalDataStore {
   /// Called after a successful local persist (for debounced remote sync).
   void Function()? onPersisted;
 
-  static Future<File> _resolveLegacyJsonFile() async {
-    if (kIsWeb) {
-      throw UnsupportedError('Local persistence is not supported on web.');
-    }
-
-    final dir = await getApplicationDocumentsDirectory();
-    return File(p.join(dir.path, 'almanac_data.json'));
+  static Future<String> _resolveLegacyJsonPath() {
+    return AlmanacFs.appDocJoin('almanac_data.json');
   }
 }

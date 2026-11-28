@@ -37,17 +37,19 @@ ThemeData buildAlmanacTheme({
     dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
   );
 
+  final onAccent = AlmanacBrand.onFill(accentColor);
+  final onWarm = AlmanacBrand.onFill(highlightColors.warmAccent);
   final colorScheme = seedScheme.copyWith(
     primary: accentColor,
-    onPrimary: Colors.white,
+    onPrimary: onAccent,
     primaryContainer: highlightColors.accentStart,
     onPrimaryContainer: accentColor,
     secondary: highlightColors.accentEnd,
-    onSecondary: Colors.white,
+    onSecondary: onAccent,
     secondaryContainer: highlightColors.accentEnd,
-    onSecondaryContainer: Colors.white,
+    onSecondaryContainer: onAccent,
     tertiary: highlightColors.warmAccent,
-    onTertiary: Colors.white,
+    onTertiary: onWarm,
     tertiaryContainer: highlightColors.warmAccent.withValues(alpha: 0.24),
     onTertiaryContainer: highlightColors.warmAccent,
   );
@@ -217,6 +219,7 @@ ThemeData buildAlmanacTheme({
       ),
     ),
     timePickerTheme: TimePickerThemeData(
+      elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AlmanacRadius.sheet),
       ),
@@ -228,6 +231,7 @@ ThemeData buildAlmanacTheme({
       ),
     ),
     datePickerTheme: DatePickerThemeData(
+      elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AlmanacRadius.sheet),
       ),
@@ -235,13 +239,29 @@ ThemeData buildAlmanacTheme({
         RoundedRectangleBorder(borderRadius: AlmanacRadius.control),
       ),
     ),
+    appBarTheme: AppBarTheme(
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      centerTitle: true,
+      toolbarHeight: AlmanacSizes.topBarHeight,
+      backgroundColor: colorScheme.surface,
+      foregroundColor: colorScheme.onSurface,
+      surfaceTintColor: Colors.transparent,
+      titleTextStyle: textTheme.titleMedium?.copyWith(
+        fontWeight: FontWeight.w700,
+        color: colorScheme.onSurface,
+      ),
+      iconTheme: IconThemeData(color: colorScheme.onSurface),
+    ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       elevation: AlmanacElevation.raised,
       shape: RoundedRectangleBorder(borderRadius: AlmanacRadius.input),
     ),
     dialogTheme: DialogThemeData(
-      elevation: AlmanacElevation.raised,
+      elevation: 0,
+      shadowColor: Colors.transparent,
+      clipBehavior: Clip.hardEdge,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AlmanacRadius.sheet),
       ),

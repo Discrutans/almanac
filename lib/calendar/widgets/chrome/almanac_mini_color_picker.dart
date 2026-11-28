@@ -78,49 +78,55 @@ class _AlmanacMiniColorPickerState extends State<AlmanacMiniColorPicker> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SizedBox(
-              height: 28,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                cacheExtent: AlmanacScroll.listCacheExtent,
-                itemCount: _families.length,
-                separatorBuilder: (_, index) =>
-                    const SizedBox(width: AlmanacSpacing.xxs),
-                itemBuilder: (context, index) {
-                  final item = _families[index];
-                  final active = index == _familyIndex;
-                  return _FamilyChip(
-                    color: item.preview,
-                    active: active,
-                    onTap: () {
-                      setState(() => _familyIndex = index);
-                      final match = _matchingShade(item, selectedArgb);
-                      if (match == null) {
-                        widget.onChanged(_defaultShade(item).color);
-                      }
-                    },
-                  );
-                },
+              height: 44,
+              child: RepaintBoundary(
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  primary: false,
+                  cacheExtent: AlmanacScroll.chipCacheExtent,
+                  itemCount: _families.length,
+                  separatorBuilder: (_, index) =>
+                      const SizedBox(width: AlmanacSpacing.xxs),
+                  itemBuilder: (context, index) {
+                    final item = _families[index];
+                    final active = index == _familyIndex;
+                    return _FamilyChip(
+                      color: item.preview,
+                      active: active,
+                      onTap: () {
+                        setState(() => _familyIndex = index);
+                        final match = _matchingShade(item, selectedArgb);
+                        if (match == null) {
+                          widget.onChanged(_defaultShade(item).color);
+                        }
+                      },
+                    );
+                  },
+                ),
               ),
             ),
             const SizedBox(height: AlmanacSpacing.xs),
             SizedBox(
-              height: 36,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                cacheExtent: AlmanacScroll.listCacheExtent,
-                itemCount: family.shades.length,
-                separatorBuilder: (_, index) =>
-                    const SizedBox(width: AlmanacSpacing.xxs),
-                itemBuilder: (context, index) {
-                  final shade = family.shades[index];
-                  final selected = shade.color.toARGB32() == selectedArgb;
-                  return _ShadeTile(
-                    shade: shade,
-                    selected: selected,
-                    showLabel: isMobile,
-                    onTap: () => widget.onChanged(shade.color),
-                  );
-                },
+              height: 44,
+              child: RepaintBoundary(
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  primary: false,
+                  cacheExtent: AlmanacScroll.chipCacheExtent,
+                  itemCount: family.shades.length,
+                  separatorBuilder: (_, index) =>
+                      const SizedBox(width: AlmanacSpacing.xxs),
+                  itemBuilder: (context, index) {
+                    final shade = family.shades[index];
+                    final selected = shade.color.toARGB32() == selectedArgb;
+                    return _ShadeTile(
+                      shade: shade,
+                      selected: selected,
+                      showLabel: isMobile,
+                      onTap: () => widget.onChanged(shade.color),
+                    );
+                  },
+                ),
               ),
             ),
           ],
@@ -353,18 +359,12 @@ class _FamilyChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
-    return Material(
-      color: color,
-      borderRadius: AlmanacRadius.control,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
+    return RepaintBoundary(
+      child: GestureDetector(
         onTap: onTap,
-        borderRadius: AlmanacRadius.control,
-        child: AnimatedContainer(
-          duration: AlmanacDurations.fast,
-          width: 28,
-          height: 28,
+        child: DecoratedBox(
           decoration: BoxDecoration(
+            color: color,
             borderRadius: AlmanacRadius.control,
             border: Border.all(
               color: active
@@ -373,9 +373,17 @@ class _FamilyChip extends StatelessWidget {
               width: active ? 2 : 1,
             ),
           ),
-          child: active
-              ? Icon(Icons.check_rounded, size: 14, color: _foregroundOn(color))
-              : null,
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: active
+                ? Icon(
+                    Icons.check_rounded,
+                    size: 14,
+                    color: AlmanacBrand.onFill(color),
+                  )
+                : null,
+          ),
         ),
       ),
     );
@@ -398,21 +406,14 @@ class _ShadeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final fg = _foregroundOn(shade.color);
+    final fg = AlmanacBrand.onFill(shade.color);
 
-    return Material(
-      color: shade.color,
-      borderRadius: AlmanacRadius.control,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
+    return RepaintBoundary(
+      child: GestureDetector(
         onTap: onTap,
-        borderRadius: AlmanacRadius.control,
-        child: AnimatedContainer(
-          duration: AlmanacDurations.fast,
-          width: showLabel ? 46 : 34,
-          height: 36,
-          alignment: Alignment.center,
+        child: DecoratedBox(
           decoration: BoxDecoration(
+            color: shade.color,
             borderRadius: AlmanacRadius.control,
             border: Border.all(
               color: selected
@@ -421,26 +422,28 @@ class _ShadeTile extends StatelessWidget {
               width: selected ? 2 : 1,
             ),
           ),
-          child: showLabel
-              ? Text(
-                  shade.label,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: fg,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 10,
-                    height: 1,
-                  ),
-                )
-              : selected
-              ? Icon(Icons.check_rounded, size: 16, color: fg)
-              : null,
+          child: SizedBox(
+            width: showLabel ? 52 : 44,
+            height: 44,
+            child: Center(
+              child: showLabel
+                  ? Text(
+                      shade.label,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: fg,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 10,
+                        height: 1,
+                      ),
+                    )
+                  : selected
+                  ? Icon(Icons.check_rounded, size: 16, color: fg)
+                  : null,
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-Color _foregroundOn(Color background) {
-  final luminance = background.computeLuminance();
-  return luminance > 0.55 ? Colors.black87 : Colors.white;
-}

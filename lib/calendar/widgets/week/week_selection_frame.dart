@@ -1,11 +1,16 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/almanac_tokens.dart';
 import '../../calendar_types.dart';
+import 'week_drag_policy.dart';
 import 'week_event_cell_contour.dart';
 import 'week_grid_slot.dart';
 import 'week_hour_axis.dart';
+import 'week_hour_grid.dart';
 import 'week_ui_tokens.dart';
 
+/// Проверено 2026-11-03: не менять без явного запроса.
 /// Рамка выделенного слота/события с круглыми ручками верх-лево и низ-право.
 ///
 /// Тело: pointer down → [onBodyPointerDown] (hold распознаёт timed-слой).
@@ -26,7 +31,13 @@ class WeekSelectionFrame extends StatelessWidget {
     this.dragSlot,
     this.dragEvent,
     this.onBodyPointerDown,
+    this.onBodyDragUpdate,
+    this.onBodyDragEnd,
     this.dragging = false,
+    this.onClear,
+    this.showTimeLabel = false,
+    this.absorbBodyTaps = false,
+    this.onDurationMinutes,
   });
 
   static const frameKey = ValueKey('week-selection-frame');
@@ -48,7 +59,13 @@ class WeekSelectionFrame extends StatelessWidget {
   final WeekGridSlot? dragSlot;
   final AppEvent? dragEvent;
   final void Function(PointerDownEvent event)? onBodyPointerDown;
+  final GestureDragUpdateCallback? onBodyDragUpdate;
+  final VoidCallback? onBodyDragEnd;
   final bool dragging;
+  final VoidCallback? onClear;
+  final bool showTimeLabel;
+  final bool absorbBodyTaps;
+  final ValueChanged<int>? onDurationMinutes;
 
   @override
   Widget build(BuildContext context) {
@@ -64,23 +81,47 @@ class WeekSelectionFrame extends StatelessWidget {
         onBodyPointerDown != null &&
         height < axis.totalHeight * 0.95 &&
         (dragSlot != null || dragEvent != null);
+    final blockTaps = absorbBodyTaps && height < axis.totalHeight * 0.95;
 
     Widget? bodyHit;
-    if (canBodyDrag) {
+    if (canBodyDrag || blockTaps) {
+      Widget body = const ColoredBox(
+        color: Color(0x01000000),
+        child: SizedBox.expand(),
+      );
+      if (onBodyPointerDown != null) {
+        body = Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: onBodyPointerDown,
+          child: body,
+        );
+      }
+      if (onBodyDragUpdate != null) {
+        body = RawGestureDetector(
+          behavior: HitTestBehavior.opaque,
+          gestures: <Type, GestureRecognizerFactory>{
+            PanGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<PanGestureRecognizer>(
+                  () => PanGestureRecognizer(),
+                  (instance) {
+                    instance.onUpdate = onBodyDragUpdate;
+                    instance.onEnd = onBodyDragEnd == null
+                        ? null
+                        : (_) => onBodyDragEnd!();
+                    instance.onCancel = onBodyDragEnd;
+                  },
+                ),
+          },
+          child: body,
+        );
+      }
       bodyHit = Positioned(
         key: bodyDragKey,
         top: top,
         left: 0,
         right: 0,
         height: height,
-        child: Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: onBodyPointerDown,
-          child: const ColoredBox(
-            color: Color(0x01000000),
-            child: SizedBox.expand(),
-          ),
-        ),
+        child: body,
       );
     }
 
@@ -110,6 +151,81 @@ class WeekSelectionFrame extends StatelessWidget {
             ),
           ),
           if (bodyHit != null) bodyHit,
+          if (onClear != null)
+            Positioned(
+              top: top + 2,
+              right: 2,
+              child: Material(
+                color: color,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onClear,
+                  child: SizedBox(
+                    width: AlmanacSizes.navButtonSize,
+                    height: AlmanacSizes.navButtonSize,
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.onPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (showTimeLabel)
+            Positioned(
+              top: top,
+              left: 0,
+              right: 0,
+              height: height,
+              child: IgnorePointer(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final start = formatWeekMinutesLabel(startMinutes);
+                    final end = formatWeekMinutesLabel(endMinutes);
+                    final style = weekHourLabelTextStyle(
+                      Theme.of(context).textTheme,
+                      color: Colors.white,
+                      fontSize: weekHourLabelFontSize(axis.hourHeight),
+                    );
+                    final label = weekWrapTimeRange(
+                      '$start–$end',
+                      style: style,
+                      maxWidth: constraints.maxWidth,
+                    );
+                    return Align(
+                      alignment: Alignment.center,
+                      child: Text(
+                        label,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        softWrap: true,
+                        overflow: TextOverflow.ellipsis,
+                        style: style,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          if (onDurationMinutes != null)
+            Positioned(
+              top: bottom + 4,
+              left: AlmanacSpacing.xs,
+              right: AlmanacSpacing.xs,
+              child: Wrap(
+                spacing: 4,
+                children: [
+                  for (final minutes in const [15, 30, 60, 90])
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text('$minutes'),
+                      onPressed: () => onDurationMinutes!(minutes),
+                    ),
+                ],
+              ),
+            ),
           if (showHandles) ...[
             Positioned(
               top: top - kWeekHourResizeHandleExtent / 2,
@@ -152,22 +268,27 @@ class _Handle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Listener(
+    return RawGestureDetector(
       behavior: HitTestBehavior.opaque,
-      onPointerMove: onDragUpdate == null
-          ? null
-          : (event) {
-              if (event.down) {
-                onDragUpdate!(
-                  DragUpdateDetails(
-                    globalPosition: event.position,
-                    delta: event.delta,
-                  ),
-                );
-              }
-            },
-      onPointerUp: onDragEnd == null ? null : (_) => onDragEnd!(),
-      onPointerCancel: onDragEnd == null ? null : (_) => onDragEnd!(),
+      gestures: <Type, GestureRecognizerFactory>{
+        if (onDragUpdate != null)
+          WeekImmediatePanGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<
+                WeekImmediatePanGestureRecognizer
+              >(() => WeekImmediatePanGestureRecognizer(), (instance) {
+                instance.onDown = (details) {
+                  onDragUpdate!(
+                    DragUpdateDetails(
+                      globalPosition: details.globalPosition,
+                      delta: Offset.zero,
+                    ),
+                  );
+                };
+                instance.onUpdate = onDragUpdate;
+                instance.onEnd = onDragEnd == null ? null : (_) => onDragEnd!();
+                instance.onCancel = onDragEnd;
+              }),
+      },
       child: SizedBox(
         width: kWeekHourResizeHandleExtent,
         height: kWeekHourResizeHandleExtent,

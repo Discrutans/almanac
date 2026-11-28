@@ -60,8 +60,12 @@ class WeekHoldMoveRecognizer extends OneSequenceGestureRecognizer {
     if (!_accepted && event is PointerMoveEvent) {
       final origin = _initialPosition;
       if (origin != null) {
+        final delta = event.position - origin;
         final slop = computeHitSlop(event.kind, gestureSettings);
-        if ((event.position - origin).distance > slop) {
+        // Horizontal swipe belongs to the day carousel, not hold-to-move.
+        final horizontalSwipe =
+            delta.dx.abs() > 8 && delta.dx.abs() >= delta.dy.abs();
+        if (horizontalSwipe || delta.distance > slop) {
           _holdTimer?.cancel();
           if (!_accepted) {
             resolve(GestureDisposition.rejected);

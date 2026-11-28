@@ -6,7 +6,6 @@ import 'package:almanac/calendar/calendar_types.dart';
 import 'package:almanac/calendar/month_statistics.dart';
 import 'package:almanac/data/events/event_quick_template.dart';
 import 'package:almanac/data/guest/guest_calendar_subscription.dart';
-import 'package:almanac/data/remote/remote_sync_service.dart';
 import 'package:almanac/data/schedules/cyclic_schedule_generator.dart';
 import 'package:almanac/finance/savings_goal_calendar_projection.dart';
 import 'package:almanac/finance/savings_goal_types.dart';
@@ -161,19 +160,6 @@ END:VCALENDAR
       );
 
       expect(count, greaterThan(0));
-    });
-  });
-
-  group('RemoteSyncResult conflict flags', () {
-    test('supports conflict metadata', () {
-      const result = RemoteSyncResult(
-        success: true,
-        message: 'conflict',
-        conflictWithLocal: true,
-      );
-
-      expect(result.conflictWithLocal, isTrue);
-      expect(result.restoredFromRemote, isFalse);
     });
   });
 }

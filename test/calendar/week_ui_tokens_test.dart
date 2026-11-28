@@ -23,6 +23,7 @@ void main() {
     expect(WeekUiTokens.ghostOpacity, inInclusiveRange(0.2, 0.5));
     expect(WeekUiTokens.draggingSourceOpacity, inInclusiveRange(0.15, 0.4));
     expect(WeekUiTokens.frameDraggingOpacity, inInclusiveRange(0.15, 0.4));
+    expect(WeekUiTokens.draggingLiftOpacity, closeTo(0.8, 0.001));
   });
 
   test('tile density thresholds are ordered', () {

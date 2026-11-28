@@ -1,10 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:kalender/kalender.dart';
 import 'event_domain_state.dart';
+import 'event_time_interval.dart';
 import 'note_attachment.dart';
 
 /// Тип записи календаря: событие с временем, заметка, чек-лист или цель накопления.
 enum CalendarEntryKind { event, note, checklist, savingsGoal }
+
+/// Колонка канбан-доски дня.
+enum EventBoardStatus { todo, doing, done }
+
+EventBoardStatus eventBoardStatusFromStorage(String? name) {
+  for (final status in EventBoardStatus.values) {
+    if (status.name == name) return status;
+  }
+  return EventBoardStatus.todo;
+}
 
 extension CalendarEntryKindX on CalendarEntryKind {
   bool get isTimed => this == CalendarEntryKind.event;
@@ -62,6 +73,7 @@ class AppEvent extends CalendarEvent {
     required this.title,
     required this.startTime,
     required this.endTime,
+    this.extraIntervals = const [],
     required this.color,
     this.kind = CalendarEntryKind.event,
     this.checklist = const [],
@@ -75,6 +87,10 @@ class AppEvent extends CalendarEvent {
     this.contextProfileId,
     this.notes,
     this.isUndated = false,
+    this.authorId,
+    this.authorDisplayName,
+    this.boardStatus = EventBoardStatus.todo,
+    this.boardSortIndex = 0,
     double? incomeAmount,
     bool? isGift,
     this.reminderMinutesBefore,
@@ -97,8 +113,14 @@ class AppEvent extends CalendarEvent {
     super.interaction,
   }) : pomodoro = EventPomodoroState(
          enabled: pomodoroEnabled ?? pomodoro?.enabled ?? false,
-         workMinutes: pomodoroWorkMinutes ?? pomodoro?.workMinutes ?? 25,
-         breakMinutes: pomodoroBreakMinutes ?? pomodoro?.breakMinutes ?? 5,
+         workMinutes:
+             pomodoroWorkMinutes ??
+             pomodoro?.workMinutes ??
+             EventPomodoroState.defaultWorkMinutes,
+         breakMinutes:
+             pomodoroBreakMinutes ??
+             pomodoro?.breakMinutes ??
+             EventPomodoroState.defaultBreakMinutes,
          completedSessions:
              pomodoroCompletedSessions ?? pomodoro?.completedSessions ?? 0,
          remainingSeconds:
@@ -126,6 +148,9 @@ class AppEvent extends CalendarEvent {
   final String title;
   final String startTime;
   final String endTime;
+
+  /// Дополнительные окна того же дня (второе и далее).
+  final List<EventTimeInterval> extraIntervals;
   final Color color;
   final List<ChecklistItem> checklist;
 
@@ -159,6 +184,18 @@ class AppEvent extends CalendarEvent {
   /// Заметка или чек-лист без календарной даты (Inbox).
   final bool isUndated;
 
+  /// Автор в облаке. Пустой — не попадает во входящие.
+  final String? authorId;
+
+  /// Имя автора для строки входящих.
+  final String? authorDisplayName;
+
+  /// Колонка канбан-доски (To do / Doing / Done).
+  final EventBoardStatus boardStatus;
+
+  /// Порядок карточки в колонке канбана (меньше — выше).
+  final int boardSortIndex;
+
   /// Напоминание: минуты до начала (null — выключено).
   final int? reminderMinutesBefore;
 
@@ -185,6 +222,13 @@ class AppEvent extends CalendarEvent {
 
   bool get hasRecurrence => rrule != null && rrule!.isNotEmpty;
 
+  /// Все окна дня: основное [startTime]/[endTime] и [extraIntervals].
+  List<EventTimeInterval> get timeWindows => eventTimeWindows(
+    startTime: startTime,
+    endTime: endTime,
+    extraIntervals: extraIntervals,
+  );
+
   /// Единая точка определения источника (явный тег или legacy ID).
   CalendarEntrySource get entrySource {
     if (explicitEntrySource != null) return explicitEntrySource!;
@@ -205,6 +249,11 @@ class AppEvent extends CalendarEvent {
 
   static String bookingEventId(String requestId) =>
       '$bookingEventIdPrefix$requestId';
+
+  static String? bookingRequestId(String eventId) {
+    if (!eventId.startsWith(bookingEventIdPrefix)) return null;
+    return eventId.substring(bookingEventIdPrefix.length);
+  }
 
   static const pendingBookingEventIdPrefix = 'pending-booking-';
 
@@ -297,6 +346,7 @@ class AppEvent extends CalendarEvent {
     String? title,
     String? startTime,
     String? endTime,
+    List<EventTimeInterval>? extraIntervals,
     Color? color,
     CalendarEntryKind? kind,
     List<ChecklistItem>? checklist,
@@ -315,6 +365,10 @@ class AppEvent extends CalendarEvent {
     String? contextProfileId,
     String? notes,
     bool? isUndated,
+    String? authorId,
+    String? authorDisplayName,
+    EventBoardStatus? boardStatus,
+    int? boardSortIndex,
     double? incomeAmount,
     bool? isGift,
     bool clearIncomeAmount = false,
@@ -347,6 +401,7 @@ class AppEvent extends CalendarEvent {
       title: title ?? this.title,
       startTime: startTime ?? this.startTime,
       endTime: endTime ?? this.endTime,
+      extraIntervals: extraIntervals ?? this.extraIntervals,
       color: color ?? this.color,
       kind: kind ?? this.kind,
       checklist: checklist ?? this.checklist,
@@ -367,6 +422,10 @@ class AppEvent extends CalendarEvent {
       contextProfileId: contextProfileId ?? this.contextProfileId,
       notes: notes ?? this.notes,
       isUndated: isUndated ?? this.isUndated,
+      authorId: authorId ?? this.authorId,
+      authorDisplayName: authorDisplayName ?? this.authorDisplayName,
+      boardStatus: boardStatus ?? this.boardStatus,
+      boardSortIndex: boardSortIndex ?? this.boardSortIndex,
       reminderMinutesBefore:
           reminderMinutesBefore ?? this.reminderMinutesBefore,
       pomodoro: (pomodoro ?? this.pomodoro).copyWith(
@@ -409,6 +468,7 @@ class AppEvent extends CalendarEvent {
         other.title == title &&
         other.startTime == startTime &&
         other.endTime == endTime &&
+        other.extraIntervals == extraIntervals &&
         other.color == color &&
         other.kind == kind &&
         other.checklist == checklist &&
@@ -422,6 +482,10 @@ class AppEvent extends CalendarEvent {
         other.contextProfileId == contextProfileId &&
         other.notes == notes &&
         other.isUndated == isUndated &&
+        other.authorId == authorId &&
+        other.authorDisplayName == authorDisplayName &&
+        other.boardStatus == boardStatus &&
+        other.boardSortIndex == boardSortIndex &&
         other.finance == finance &&
         other.reminderMinutesBefore == reminderMinutesBefore &&
         other.shiftPay == shiftPay &&
@@ -435,6 +499,7 @@ class AppEvent extends CalendarEvent {
     title,
     startTime,
     endTime,
+    extraIntervals,
     color,
     kind,
     checklist,
@@ -448,6 +513,10 @@ class AppEvent extends CalendarEvent {
     contextProfileId,
     notes,
     isUndated,
+    authorId,
+    authorDisplayName,
+    boardStatus,
+    boardSortIndex,
     finance,
     reminderMinutesBefore,
     shiftPay,
@@ -615,12 +684,14 @@ class ChecklistItem {
     required this.title,
     this.completed = false,
     this.children = const [],
+    this.quantity,
   });
 
   final String id;
   final String title;
   final bool completed;
   final List<ChecklistItem> children;
+  final int? quantity;
 
   int get totalCount =>
       1 + children.fold<int>(0, (total, child) => total + child.totalCount);
@@ -634,12 +705,15 @@ class ChecklistItem {
     String? title,
     bool? completed,
     List<ChecklistItem>? children,
+    int? quantity,
+    bool clearQuantity = false,
   }) {
     return ChecklistItem(
       id: id ?? this.id,
       title: title ?? this.title,
       completed: completed ?? this.completed,
       children: children ?? this.children,
+      quantity: clearQuantity ? null : (quantity ?? this.quantity),
     );
   }
 
@@ -650,11 +724,12 @@ class ChecklistItem {
         other.id == id &&
         other.title == title &&
         other.completed == completed &&
+        other.quantity == quantity &&
         other.children == children;
   }
 
   @override
-  int get hashCode => Object.hash(id, title, completed, children);
+  int get hashCode => Object.hash(id, title, completed, quantity, children);
 }
 
 enum CalendarMode { month, week, agenda, year }

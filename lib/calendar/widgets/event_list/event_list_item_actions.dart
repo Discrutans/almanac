@@ -11,19 +11,11 @@ List<Widget> _buildEventSubtitleLines(
   int? notesMaxLines,
   bool omitChecklistProgress = false,
 }) {
-  final omitTimeForIndicators =
-      !omitEventTime &&
-      !showInlineActions &&
-      _EventFeatureIndicators.hasAny(
-        event: event,
-        isScheduleEvent: isScheduleEvent,
-      );
-
   final info = EventDisplayInfo.from(
     event,
     l10n,
     profileLabel: profileLabel,
-    omitEventTime: omitEventTime || omitTimeForIndicators,
+    omitEventTime: omitEventTime,
     omitChecklistProgress: omitChecklistProgress,
   );
 
@@ -118,7 +110,7 @@ class _EventFeatureIndicators extends StatelessWidget {
             color: _chipColor(context, chip.icon, scheme),
             compact: compact,
           ),
-        if (compact && timeRange != null && display.metaChips.isEmpty)
+        if (compact && timeRange != null && timeRange!.isNotEmpty)
           _EventFeatureChip(
             icon: Icons.schedule_rounded,
             label: timeRange,

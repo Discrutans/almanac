@@ -16,9 +16,11 @@ void main() {
       viewInsets: EdgeInsets.only(bottom: 280),
     );
     expect(AlmanacSystemInsets.bottom(keyboard), 280);
+    expect(AlmanacSystemInsets.navBottom(keyboard), 48);
 
     const empty = MediaQueryData(size: Size(390, 844));
     expect(AlmanacSystemInsets.bottom(empty), 0);
+    expect(AlmanacSystemInsets.navBottom(empty), 0);
     expect(AlmanacSystemInsets.top(empty), 0);
   });
 

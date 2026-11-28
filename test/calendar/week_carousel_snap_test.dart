@@ -3,11 +3,10 @@ import 'package:almanac/calendar/calendar_month_grid.dart';
 import 'package:almanac/calendar/widgets/chrome/calendar_day_badge.dart';
 import 'package:almanac/calendar/widgets/chrome/date_cell.dart';
 import 'package:almanac/calendar/widgets/week/week_carousel_snap_physics.dart';
-import 'package:almanac/core/theme/almanac_tokens.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('weekCarouselMonthLanes marks days outside selected week as ghost', () {
+  test('weekCarouselMonthLanes is a solid day tape', () {
     final week = [
       DateTime(2026, 6, 15),
       DateTime(2026, 6, 16),
@@ -19,15 +18,8 @@ void main() {
     ];
     final lanes = weekCarouselMonthLanes(DateTime(2026, 6, 1), week);
     expect(lanes.length, monthGridDates(DateTime(2026, 6, 1)).length);
-
-    final active = lanes.where((lane) => !lane.ghost).toList();
-    expect(active.length, 7);
-    expect(active.map((lane) => lane.date), week);
-
-    final june14 = lanes.firstWhere(
-      (lane) => lane.date == DateTime(2026, 6, 14),
-    );
-    expect(june14.ghost, isTrue);
+    expect(lanes.every((lane) => !lane.ghost), isTrue);
+    expect(lanes.any((lane) => lane.date == week.first), isTrue);
   });
 
   test('weekCarouselDayIndexForScrollOffset picks center column', () {
@@ -75,6 +67,7 @@ void main() {
 
   test('weekCarouselMaxSnapPage accounts for visible columns', () {
     expect(weekCarouselMaxSnapPage(laneCount: 35, visibleColumns: 3), 32);
+    expect(weekCarouselMaxSnapPage(laneCount: 35, visibleColumns: 7), 28);
     expect(weekCarouselMaxSnapPage(laneCount: 3, visibleColumns: 3), 0);
   });
 
@@ -90,6 +83,77 @@ void main() {
     expect(
       weekCarouselScrollOffsetForDayIndex(dayIndex: 6, columnWidth: 120),
       600,
+    );
+  });
+
+  test('3-day lanes never ghost', () {
+    final dates = [
+      for (var i = 0; i < 10; i++) DateTime(2026, 6, 15).add(Duration(days: i)),
+    ];
+    final lanes = weekCarouselLanes(
+      dates: dates,
+      selectedDate: DateTime(2026, 6, 17),
+      visibleDays: 3,
+    );
+    expect(lanes.every((lane) => !lane.ghost), isTrue);
+  });
+
+  test('7-day snap is one column, same as 3-day', () {
+    const columnWidth = 100.0;
+    expect(
+      snapWeekCarouselOffsetForRelease(
+        offset: 3 * columnWidth,
+        columnWidth: columnWidth,
+        minExtent: 0,
+        maxExtent: 14000,
+        velocity: 0,
+        snapColumns: 1,
+      ),
+      300,
+    );
+    expect(
+      snapWeekCarouselOffsetForRelease(
+        offset: 2.4 * columnWidth,
+        columnWidth: columnWidth,
+        minExtent: 0,
+        maxExtent: 14000,
+        velocity: 80,
+        snapColumns: 1,
+      ),
+      200,
+    );
+    expect(
+      snapWeekCarouselOffset(
+        offset: 160,
+        columnWidth: columnWidth,
+        minExtent: 0,
+        maxExtent: 14000,
+        snapColumns: 1,
+      ),
+      200,
+    );
+  });
+
+  test('snapWeekCarouselOffsetForRelease steps a column on strong fling', () {
+    expect(
+      snapWeekCarouselOffsetForRelease(
+        offset: 40,
+        columnWidth: 120,
+        minExtent: 0,
+        maxExtent: 960,
+        velocity: 0,
+      ),
+      0,
+    );
+    expect(
+      snapWeekCarouselOffsetForRelease(
+        offset: 40,
+        columnWidth: 120,
+        minExtent: 0,
+        maxExtent: 960,
+        velocity: weekCarouselStrongFlingVelocity + 1,
+      ),
+      120,
     );
   });
 
@@ -141,18 +205,8 @@ void main() {
       }
 
       final lanes = weekCarouselLanes(dates: dates, selectedDate: selected);
-      final active = lanes
-          .where((lane) => !lane.ghost)
-          .map((lane) => lane.date);
-      expect(active, [
-        DateTime(2026, 6, 15),
-        DateTime(2026, 6, 16),
-        DateTime(2026, 6, 17),
-        DateTime(2026, 6, 18),
-        DateTime(2026, 6, 19),
-        DateTime(2026, 6, 20),
-        DateTime(2026, 6, 21),
-      ]);
+      expect(lanes.every((lane) => !lane.ghost), isTrue);
+      expect(lanes.map((lane) => lane.date), dates);
     },
   );
 
@@ -178,12 +232,41 @@ void main() {
     },
   );
 
+  test('weekVisibleSpanDates is 7 or 3 consecutive days', () {
+    expect(weekVisibleSpanDates(DateTime(2026, 6, 17), 7), [
+      DateTime(2026, 6, 15),
+      DateTime(2026, 6, 16),
+      DateTime(2026, 6, 17),
+      DateTime(2026, 6, 18),
+      DateTime(2026, 6, 19),
+      DateTime(2026, 6, 20),
+      DateTime(2026, 6, 21),
+    ]);
+    expect(weekVisibleSpanDates(DateTime(2026, 6, 17), 3), [
+      DateTime(2026, 6, 17),
+      DateTime(2026, 6, 18),
+      DateTime(2026, 6, 19),
+    ]);
+  });
+
   test('weekCarouselColumnWidth fits three days in the viewport', () {
     expect(DateCellLayout.weekCarouselColumnWidth(360), 120);
+    expect(
+      DateCellLayout.weekCarouselColumnWidth(360, visibleDays: 7),
+      360 / 7,
+    );
     expect(
       DateCellLayout.weekCarouselVisibleDays *
           DateCellLayout.weekCarouselColumnWidth(360),
       360,
+    );
+    expect(
+      DateCellLayout.weekCarouselColumnWidth(
+        360,
+        visibleDays: 7,
+        hourGutter: 54,
+      ),
+      (360 - 54) / 7,
     );
   });
 
@@ -207,25 +290,55 @@ void main() {
     );
   });
 
-  test('weekCarouselSnapSpring is critically damped (no bounce)', () {
+  test('weekCarouselSnapSpring eases in without a bounce', () {
     final spring = weekCarouselSnapSpring;
     final critical = 2 * math.sqrt(spring.mass * spring.stiffness);
-    expect(spring.damping, greaterThanOrEqualTo(critical * 0.98));
-    expect(spring.damping, lessThan(critical * 1.2));
+    expect(spring.damping, lessThan(critical));
+    expect(spring.damping, greaterThan(critical * 0.75));
   });
 
-  test('weekCarouselAttractDuration scales with travel distance', () {
+  test('weekCarouselViewportStartIndex follows the left visible day', () {
+    expect(
+      weekCarouselViewportStartIndex(
+        offset: 240,
+        columnWidth: 120,
+        dayCount: 35,
+        visibleDays: 3,
+      ),
+      2,
+    );
+    expect(
+      weekCarouselViewportStartIndex(
+        offset: 0,
+        columnWidth: 120,
+        dayCount: 10,
+        visibleDays: 7,
+      ),
+      0,
+    );
+    expect(
+      weekCarouselViewportStartIndex(
+        offset: 900,
+        columnWidth: 120,
+        dayCount: 10,
+        visibleDays: 7,
+      ),
+      3,
+    );
+  });
+
+  test('weekCarouselAttractDuration is short enough to retarget quickly', () {
     final onePage = weekCarouselAttractDuration(
-      distance: 120,
-      columnWidth: 120,
+      distance: 360,
+      columnWidth: 360,
     );
     final twoPages = weekCarouselAttractDuration(
-      distance: 240,
-      columnWidth: 120,
+      distance: 720,
+      columnWidth: 360,
     );
-    expect(onePage.inMilliseconds, greaterThanOrEqualTo(260));
-    expect(onePage.inMilliseconds, AlmanacDurations.snap.inMilliseconds);
+    expect(onePage.inMilliseconds, greaterThanOrEqualTo(140));
+    expect(onePage.inMilliseconds, lessThanOrEqualTo(200));
     expect(twoPages.inMilliseconds, greaterThan(onePage.inMilliseconds));
-    expect(twoPages.inMilliseconds, lessThanOrEqualTo(520));
+    expect(twoPages.inMilliseconds, lessThanOrEqualTo(260));
   });
 }

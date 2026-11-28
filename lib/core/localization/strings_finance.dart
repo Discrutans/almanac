@@ -130,6 +130,50 @@ mixin _FinanceStrings on _LocalizationStringsBase {
       isRu
       ? '$amount к $date · откладывать $monthly/мес'
       : '$amount by $date · save $monthly/mo';
+  String savingsPayRhythmLabel(SavingsPayRhythm rhythm) => switch (rhythm) {
+    SavingsPayRhythm.monthly => isRu ? 'Раз в месяц' : 'Once a month',
+    SavingsPayRhythm.advanceAndSalary =>
+      isRu ? 'Аванс и зарплата' : 'Advance and salary',
+  };
+  String get savingsPayRhythmField =>
+      isRu ? 'Как приходят деньги' : 'How you get paid';
+  String get savingsPaydayDayLabel => isRu ? 'День выплаты' : 'Payday';
+  String get savingsAdvanceDayLabel => isRu ? 'День аванса' : 'Advance day';
+  String get savingsSalaryDayLabel => isRu ? 'День зарплаты' : 'Salary day';
+  String get savingsAdvanceShareLabel =>
+      isRu ? 'Доля аванса, %' : 'Advance share, %';
+  String get savingsAdvanceShareHint => isRu
+      ? 'Сколько дохода приходит авансом — взнос с аванса и зарплаты в той же доле'
+      : 'Share of income in the advance — savings follow the same split';
+  String get savingsCushionLabel =>
+      isRu ? 'Финансовая подушка' : 'Emergency fund';
+  String get savingsCushionNone => isRu ? 'Без подушки' : 'No cushion';
+  String savingsCushionMonths(int months) =>
+      isRu ? '$months мес. трат' : '$months mo. of expenses';
+  String get savingsCushionHint => isRu
+      ? 'Сначала закройте резерв на обязательные траты — цель копится с остатка'
+      : 'Cover essential expenses first, then save toward the goal';
+  String savingsGoalRemaining(String amount) =>
+      isRu ? 'Осталось накопить: $amount' : 'Still to save: $amount';
+  String savingsGoalPaydaysLeft(int count) =>
+      isRu ? 'Выплат до срока: $count' : '$count payday(s) left';
+  String savingsGoalAdvancePayment(String amount) =>
+      isRu ? 'С аванса: $amount' : 'From advance: $amount';
+  String savingsGoalSalaryPayment(String amount) =>
+      isRu ? 'С зарплаты: $amount' : 'From salary: $amount';
+  String savingsGoalPaydaySplit(String advance, String salary) => isRu
+      ? 'аванс $advance · зарплата $salary'
+      : 'advance $advance · salary $salary';
+  String savingsGoalPerMonth(String amount) =>
+      isRu ? '$amount/мес' : '$amount/mo';
+  String get savingsGoalNoPaydayLeft => isRu
+      ? 'До срока нет выплаты — отложите оставшуюся сумму сейчас'
+      : 'No payday before the deadline — set aside the rest now';
+  String savingsGoalCushionGap(String target, String gap) => isRu
+      ? 'Подушка $target — не хватает $gap'
+      : 'Cushion $target — $gap to go';
+  String savingsGoalCushionMet(String target) =>
+      isRu ? 'Подушка $target закрыта' : 'Cushion $target is funded';
   String get deleteSavingsGoalTitle => isRu ? 'Удалить цель?' : 'Delete goal?';
   String get deleteSavingsGoalConfirm => isRu
       ? 'Цель и её расчёт будут удалены.'

@@ -33,6 +33,7 @@ Future<void> pumpAlmanacShell(
 }) async {
   final store = await LocalDataStore.openInMemory();
   store.bindPersistence();
+  store.markOnboardingSeen();
 
   tester.view.physicalSize = Size(
     size.width * tester.view.devicePixelRatio,
@@ -63,6 +64,45 @@ Future<void> pumpAlmanacShell(
   );
   await tester.pumpAndSettle();
   expect(tester.takeException(), isNull);
+}
+
+/// Оболочка на узком телефоне. Существующий [pumpAlmanacShell] не меняет.
+Future<LocalDataStore> pumpAlmanacPhone(
+  WidgetTester tester, {
+  Size size = const Size(360, 780),
+  double textScale = 1,
+  String languageCode = 'ru',
+  bool seedDemoData = false,
+}) async {
+  final store = await LocalDataStore.openInMemory(seedDemoData: seedDemoData);
+  store.bindPersistence();
+  store.markOnboardingSeen();
+  if (languageCode != 'ru') {
+    store.applyLocale(languageCode);
+  }
+
+  tester.view.physicalSize = Size(
+    size.width * tester.view.devicePixelRatio,
+    size.height * tester.view.devicePixelRatio,
+  );
+  tester.platformDispatcher.textScaleFactorTestValue = textScale;
+  await tester.binding.setSurfaceSize(size);
+
+  addTearDown(() {
+    tester.view.resetPhysicalSize();
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    tester.binding.setSurfaceSize(null);
+  });
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [localDataStoreProvider.overrideWithValue(store)],
+      child: const AlmanacApp(),
+    ),
+  );
+  await tester.pumpAndSettle();
+  expect(tester.takeException(), isNull);
+  return store;
 }
 
 Future<void> expectModesWithoutOverflow(WidgetTester tester) async {

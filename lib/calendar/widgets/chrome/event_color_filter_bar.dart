@@ -6,22 +6,26 @@ import '../../../core/theme/almanac_tokens.dart';
 import '../../calendar_types.dart';
 
 /// Всплывающая панель фильтра по цвету: квадраты цветов + очистка.
+/// Проверено 2026-11-03: не менять без явного запроса.
 class EventColorFilterPopup extends ConsumerWidget {
   const EventColorFilterPopup({
     super.key,
     required this.events,
     required this.onClose,
+    this.filterProvider,
   });
 
   final List<AppEvent> events;
   final VoidCallback onClose;
+  final StateProvider<Set<int>>? filterProvider;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
+    final provider = filterProvider ?? eventColorFilterProvider;
     final colors = collectEventColorValues(events);
     if (colors.length <= 1) return const SizedBox.shrink();
-    final filter = ref.watch(eventColorFilterProvider);
+    final filter = ref.watch(provider);
     return Padding(
       padding: const EdgeInsets.all(AlmanacSpacing.sm),
       child: Wrap(
@@ -32,13 +36,17 @@ class EventColorFilterPopup extends ConsumerWidget {
             _ColorFilterSwatch(
               color: Color(value),
               selected: filter.contains(value),
-              onTap: () => toggleEventColorFilter(ref, value),
+              onTap: () => toggleEventColorFilter(
+                ref,
+                value,
+                provider: provider,
+              ),
             ),
           _ClearFilterButton(
             tooltip: l10n.colorFilterReset,
             enabled: filter.isNotEmpty,
             onPressed: () {
-              clearEventColorFilter(ref);
+              clearEventColorFilter(ref, provider: provider);
               onClose();
             },
           ),

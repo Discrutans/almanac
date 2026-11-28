@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../calendar_types.dart';
+import '../../event_time_interval.dart';
 import '../../event_time_utils.dart';
 import 'week_grid_slot.dart';
 
@@ -13,13 +14,31 @@ sealed class WeekMovePayload {
 }
 
 final class WeekMoveEventPayload extends WeekMovePayload {
-  const WeekMoveEventPayload(this.event);
+  const WeekMoveEventPayload(
+    this.event, {
+    this.intervalIndex = 0,
+    this.sourceDate,
+    this.sourceStartMinutes,
+    this.sourceEndMinutes,
+  });
 
   final AppEvent event;
+  final int intervalIndex;
+  final DateTime? sourceDate;
+  final int? sourceStartMinutes;
+  final int? sourceEndMinutes;
 
   @override
-  int? get pinMinutes =>
-      event.isTimed ? eventStartMinutesOfDay(event) : null;
+  int? get pinMinutes {
+    if (!event.isTimed) return null;
+    if (sourceStartMinutes != null) return sourceStartMinutes;
+    final windows = event.timeWindows;
+    if (intervalIndex > 0 && intervalIndex < windows.length) {
+      return intervalStartMinutes(windows[intervalIndex]) ??
+          eventStartMinutesOfDay(event);
+    }
+    return eventStartMinutesOfDay(event);
+  }
 }
 
 final class WeekMoveSlotPayload extends WeekMovePayload {
@@ -54,11 +73,13 @@ final class WeekMoveEventMoved extends WeekMoveResult {
     required this.event,
     required this.date,
     this.startTime,
+    this.intervalIndex = 0,
   });
 
   final AppEvent event;
   final DateTime date;
   final TimeOfDay? startTime;
+  final int intervalIndex;
 }
 
 final class WeekMoveSlotMoved extends WeekMoveResult {

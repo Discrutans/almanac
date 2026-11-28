@@ -37,7 +37,7 @@ void main() {
     );
     expect(wednesday?.date, DateTime(2026, 6, 17));
 
-    final ghostSunday = weekCarouselDropTargetAt(
+    final firstVisible = weekCarouselDropTargetAt(
       globalPosition: const Offset(100 + 60, 300),
       viewportBox: viewport,
       scrollOffset: 0,
@@ -45,9 +45,9 @@ void main() {
       laneDates: laneDates,
       selectedDate: selectedDate,
     );
-    expect(ghostSunday?.ghost, isTrue);
-    expect(ghostSunday?.isGridEdgePrevious, isTrue);
-    expect(ghostSunday?.date, DateTime(2026, 6, 1));
+    expect(firstVisible?.ghost, isFalse);
+    expect(firstVisible?.isGridEdgePrevious, isTrue);
+    expect(firstVisible?.date, DateTime(2026, 6, 1));
   });
 }
 

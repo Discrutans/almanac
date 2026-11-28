@@ -1,32 +1,32 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/localization/app_localizations.dart';
 import '../../state/calendar_toolbar_providers.dart';
-import '../../state/calendar_filter_providers.dart';
 import '../../core/theme/almanac_tokens.dart';
 import '../../core/ui/almanac_card.dart';
-import '../../core/ui/almanac_feedback.dart';
 import '../calendar_event_index.dart';
 import '../calendar_types.dart';
 import '../widgets/chrome/calendar_grid_panel.dart';
 import '../widgets/chrome/calendar_week_strip.dart';
 import '../widgets/chrome/date_cell.dart';
 import '../widgets/event_list_item.dart';
+import '../widgets/week/week_camera.dart';
 import '../widgets/week/week_carousel_snap_physics.dart';
 import '../widgets/week/week_carousel_unified.dart';
+import '../widgets/week/week_session.dart';
 import '../widgets/week/week_move_types.dart';
 import '../widgets/schedule_quick_actions_bar.dart';
 import '../widgets/week/week_day_column.dart';
+import '../widgets/week/week_event_actions_scope.dart';
 import '../widgets/week/week_events_drop_grid.dart';
 import '../widgets/week/week_drag_policy.dart';
 import '../widgets/week/week_drop_hit_test.dart';
 import '../widgets/week/week_move_controller.dart';
 import '../widgets/week/week_hour_axis.dart';
 import '../widgets/week/week_grid_slot.dart';
-import '../calendar_entry_capabilities.dart';
 
 part 'week/week_carousel_sync.dart';
 part 'week/week_events_panel.dart';
@@ -48,8 +48,8 @@ class WeekCalendarView extends ConsumerStatefulWidget {
     this.onDateLongPress,
     required this.onEditEvent,
     required this.onDeleteEvent,
-    required this.onCreateEvent,
-    required this.onEventUpdated,
+    this.onDuplicateEvent,
+    this.onEventUpdated,
     this.onShiftQuickAction,
     required this.activeProfileId,
     this.colorFilter = const {},
@@ -58,10 +58,9 @@ class WeekCalendarView extends ConsumerStatefulWidget {
     this.onEventMoved,
     this.onEventResized,
     this.onRefresh,
-    this.showWeekDragHint = false,
-    this.onWeekDragHintDismissed,
     this.scrollToTodayNonce = 0,
     this.hideEmptyWeekHours = false,
+    this.weekVisibleDays = 7,
     this.weekHourPaddingBefore = 2,
     this.weekHourPaddingAfter = 1,
     this.weekHourZoomLevel = kWeekHourZoomLevelDefault,
@@ -70,6 +69,7 @@ class WeekCalendarView extends ConsumerStatefulWidget {
     this.onEmptySlotTap,
     this.selectedSlot,
     this.onSelectedSlotChanged,
+    this.navDirection = 0,
   });
 
   final DateTime focusedMonth;
@@ -80,8 +80,8 @@ class WeekCalendarView extends ConsumerStatefulWidget {
   final ValueChanged<DateTime>? onDateLongPress;
   final ValueChanged<AppEvent> onEditEvent;
   final EventDeleteCallback onDeleteEvent;
-  final VoidCallback onCreateEvent;
-  final ValueChanged<AppEvent> onEventUpdated;
+  final ValueChanged<AppEvent>? onDuplicateEvent;
+  final ValueChanged<AppEvent>? onEventUpdated;
   final ShiftQuickActionCallback? onShiftQuickAction;
   final String activeProfileId;
   final Set<int> colorFilter;
@@ -90,10 +90,9 @@ class WeekCalendarView extends ConsumerStatefulWidget {
   final WeekEventMoveCallback? onEventMoved;
   final WeekEventResizeCallback? onEventResized;
   final Future<void> Function()? onRefresh;
-  final bool showWeekDragHint;
-  final VoidCallback? onWeekDragHintDismissed;
   final int scrollToTodayNonce;
   final bool hideEmptyWeekHours;
+  final int weekVisibleDays;
   final int weekHourPaddingBefore;
   final int weekHourPaddingAfter;
   final int weekHourZoomLevel;
@@ -102,6 +101,7 @@ class WeekCalendarView extends ConsumerStatefulWidget {
   final void Function(DateTime date, TimeOfDay time)? onEmptySlotTap;
   final WeekGridSlot? selectedSlot;
   final ValueChanged<WeekGridSlot?>? onSelectedSlotChanged;
+  final int navDirection;
 
   @override
   ConsumerState<WeekCalendarView> createState() => _WeekCalendarViewState();
@@ -112,6 +112,10 @@ class WeekCalendarView extends ConsumerStatefulWidget {
       final day = start.add(Duration(days: index));
       return calendarDayKey(day);
     });
+  }
+
+  static List<DateTime> visibleSpanDates(DateTime date, int visibleDays) {
+    return weekVisibleSpanDates(date, visibleDays);
   }
 }
 
@@ -127,31 +131,31 @@ class _WeekCalendarViewState extends ConsumerState<WeekCalendarView> {
 
   final _eventsIndexCache = EventDayIndexCache();
 
-  bool _carouselBusy = false;
+  /// One in-flight camera command. Bumped to cancel stale post-frames / animateTo.
+  int _cameraJob = 0;
+  bool _cameraBusy = false;
   bool _carousel = false;
   double _columnWidth = 0;
   bool _showTodayChip = false;
   var _lastLayoutColumnWidth = 0.0;
-  bool _needsCenterOnSelected = true;
-  bool _carouselScrollLocked = false;
   late final WeekMoveController _move;
   var _moveWasActive = false;
   final _wideGridKey = GlobalKey<WeekEventsDropGridState>();
   String? _armedEventId;
-  bool _selectionFromCarouselScroll = false;
-  DateTime? _carouselWindowStart;
+  final _dayHighlight = ValueNotifier(true);
+  late final WeekSession _session;
   WeekGridSlot? _localSlot;
+  var _selectFromGrid = false;
+  late DateTime _wideSpanStart;
+
+  int get _visibleDays => widget.weekVisibleDays == 3 ? 3 : 7;
+
+  WeekCamera get _camera => _session.camera;
 
   bool get _weekDragActive => _move.active;
 
   WeekGridSlot? get _effectiveSlot =>
       widget.onSelectedSlotChanged != null ? widget.selectedSlot : _localSlot;
-
-  DateTime get _resolvedCarouselWindowStart {
-    return _carouselWindowStart ??= weekCarouselWindowStartFor(
-      widget.selectedDate,
-    );
-  }
 
   @override
   void initState() {
@@ -159,11 +163,23 @@ class _WeekCalendarViewState extends ConsumerState<WeekCalendarView> {
     _move = WeekMoveController(resolveTarget: _resolveMoveTarget);
     _moveWasActive = _move.active;
     _move.addListener(_onMoveActiveChanged);
-    _carouselWindowStart = weekCarouselWindowStartFor(widget.selectedDate);
-    // На первом монтировании всегда центрируем выбранный день. scrollToTodayNonce
-    // обрабатывается только в didUpdateWidget (кнопка «Сегодня» в уже открытой неделе).
-    _needsCenterOnSelected = true;
-    _scheduleCenterSelected(animate: false, layoutSettleFrames: 2);
+    _session = WeekSession(
+      selectedDate: widget.selectedDate,
+      visibleDays: _visibleDays,
+    );
+    _session.onSlotChanged(_effectiveSlot);
+    _wideSpanStart = calendarDayKey(widget.selectedDate);
+    // Проверено 2026-11-04: после оверлея камера возвращает левый день, а не
+    // выравнивает слот/выбранную дату.
+    final savedStart = ref
+        .read(calendarToolbarViewStateProvider)
+        ?.weekViewportStart;
+    if (savedStart != null &&
+        _session.dates.any((day) => isSameCalendarDay(day, savedStart))) {
+      _session.pendingLeftIndex = _session.dayIndexOf(savedStart);
+      _session.reveal = WeekRevealTarget.none;
+    }
+    _runCameraPipeline(animate: false, settleFrames: 2);
   }
 
   void _rebuild(VoidCallback fn) => setState(fn);
@@ -173,6 +189,7 @@ class _WeekCalendarViewState extends ConsumerState<WeekCalendarView> {
     lockedByOtherIds: widget.lockedByOtherEventIds,
     onArmed: (event) {
       if (!mounted) return;
+      _session.onSlotChanged(null);
       _rebuild(() {
         _armedEventId = event.id;
         _localSlot = null;
@@ -186,12 +203,9 @@ class _WeekCalendarViewState extends ConsumerState<WeekCalendarView> {
     final active = _move.active;
     if (active == _moveWasActive) return;
     _moveWasActive = active;
+    _session.moving = active;
     if (!mounted) return;
-    setState(() {
-      if (_carousel) {
-        _carouselScrollLocked = active;
-      }
-    });
+    setState(() {});
   }
 
   void _onMoveResult(WeekMoveResult result) {
@@ -200,14 +214,19 @@ class _WeekCalendarViewState extends ConsumerState<WeekCalendarView> {
         :final event,
         :final date,
         :final startTime,
+        :final intervalIndex,
       ):
+        unawaited(HapticFeedback.selectionClick());
         if (startTime != null) {
           final pinMinutes = startTime.hour * 60 + startTime.minute;
           _carouselViewportKey.currentState?.retargetViewportPin(pinMinutes);
           _wideGridKey.currentState?.retargetViewportPin(pinMinutes);
         }
         _armedEventId = null;
-        widget.onEventMoved?.call(event, date, startTime);
+        widget.onEventMoved?.call(event, date, startTime, intervalIndex);
+        if (!isSameCalendarDay(date, widget.selectedDate)) {
+          widget.onSelectedDateInWeekChanged?.call(date);
+        }
         if (_carousel) {
           _snapCarouselToNearestColumn();
         }
@@ -226,12 +245,17 @@ class _WeekCalendarViewState extends ConsumerState<WeekCalendarView> {
     if (_move.active) {
       _move.finish();
     }
-    if (mounted && _carousel && !_carouselBusy && !_move.active) {
-      setState(() => _carouselScrollLocked = false);
+    if (mounted && _carousel && !_move.active) {
+      setState(() {});
     }
   }
 
   void _setSlot(WeekGridSlot? slot) {
+    _session.onSlotChanged(slot);
+    if (slot != null && !isSameCalendarDay(slot.date, widget.selectedDate)) {
+      _selectFromGrid = true;
+      widget.onSelectedDateInWeekChanged?.call(slot.date);
+    }
     if (widget.onSelectedSlotChanged != null) {
       if (_armedEventId != null) {
         _rebuild(() {
@@ -246,9 +270,6 @@ class _WeekCalendarViewState extends ConsumerState<WeekCalendarView> {
           _armedEventId = null;
         }
       });
-    }
-    if (slot != null && !isSameCalendarDay(slot.date, widget.selectedDate)) {
-      widget.onDateSelected(slot.date);
     }
   }
 
@@ -269,13 +290,20 @@ class _WeekCalendarViewState extends ConsumerState<WeekCalendarView> {
   @override
   void didUpdateWidget(covariant WeekCalendarView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _session.moving = _weekDragActive;
+    _session.onSlotChanged(_effectiveSlot);
+
     if (widget.scrollToTodayNonce != oldWidget.scrollToTodayNonce) {
       final selectedDateChanged = !isSameCalendarDay(
         oldWidget.selectedDate,
         widget.selectedDate,
       );
-      _needsCenterOnSelected = false;
-      _scheduleScrollToToday(layoutSettleFrames: selectedDateChanged ? 2 : 0);
+      _session.onTodayPressed();
+      _dayHighlight.value = _session.highlight;
+      _runCameraPipeline(
+        animate: false,
+        settleFrames: selectedDateChanged ? 2 : 0,
+      );
       return;
     }
 
@@ -287,50 +315,83 @@ class _WeekCalendarViewState extends ConsumerState<WeekCalendarView> {
       widget.selectedDate,
     );
 
+    if (oldWidget.weekVisibleDays != widget.weekVisibleDays) {
+      _session.onVisibleDaysChanging(leftIndex: _currentCameraLeftIndex());
+      _session.visibleDays = _visibleDays;
+      _wideSpanStart = calendarDayKey(widget.selectedDate);
+    }
+
     if (selectedDateChanged) {
-      _shiftCarouselWindowIfNeeded();
-      if (!_sameWeek(oldWidget.selectedDate, widget.selectedDate)) {
+      if (!_weekDragActive &&
+          !_selectFromGrid &&
+          _effectiveSlot == null &&
+          !_isDateVisibleInViewport(widget.selectedDate)) {
+        _shiftCarouselWindowIfNeeded();
+      }
+      if (!_weekDragActive &&
+          !_sameWeek(oldWidget.selectedDate, widget.selectedDate)) {
         _armedEventId = null;
         if (widget.onSelectedSlotChanged == null) {
           _localSlot = null;
+          _session.onSlotChanged(null);
         }
       }
     }
 
     if (monthChanged && !selectedDateChanged) {
-      if (!_selectionFromCarouselScroll &&
-          !_isDateVisibleInViewport(widget.selectedDate)) {
-        _needsCenterOnSelected = true;
-        _scheduleCenterSelected(animate: false, layoutSettleFrames: 2);
-      }
+      _session.onMonthChangedWhileSameDate(
+        selectedVisible: _isDateVisibleInViewport(widget.selectedDate),
+      );
+      _dayHighlight.value = _session.highlight;
+      _runCameraPipeline(animate: false, settleFrames: 2);
       return;
     }
 
     if (selectedDateChanged) {
-      final fromScroll = _selectionFromCarouselScroll;
-      _selectionFromCarouselScroll = false;
-
-      if (fromScroll) {
-        // Прокрутка сама выравнивает колонки; только обновляем активную неделю.
-        _needsCenterOnSelected = false;
-        return;
+      final fromGrid = _selectFromGrid;
+      _selectFromGrid = false;
+      _syncWideSpan(fromGrid: fromGrid);
+      final dayDelta = calendarDayKey(
+        widget.selectedDate,
+      ).difference(calendarDayKey(oldWidget.selectedDate)).inDays;
+      final periodStep =
+          _carousel &&
+          !fromGrid &&
+          !_weekDragActive &&
+          dayDelta.abs() == 1 &&
+          widget.navDirection == dayDelta;
+      if (periodStep) {
+        final nextLeft = (_currentCameraLeftIndex() + dayDelta).clamp(
+          0,
+          _camera.maxLeftIndex,
+        );
+        _session.onPeriodStep(date: widget.selectedDate, leftIndex: nextLeft);
+        _dayHighlight.value = _session.highlight;
+        _runCameraPipeline(
+          animate: true,
+          settleFrames: _isCarouselScrollReady() ? 0 : 1,
+        );
+      } else {
+        _session.onSelectedDateChanged(
+          date: widget.selectedDate,
+          visible: fromGrid || _isDateVisibleInViewport(widget.selectedDate),
+          leftAligned: _isSelectedDateLeftAligned(),
+        );
+        _dayHighlight.value = _session.highlight;
+        if (_session.canApplyReveal && !fromGrid) {
+          _runCameraPipeline(
+            animate: true,
+            settleFrames: _isCarouselScrollReady() ? 0 : 1,
+          );
+        }
       }
-
-      if (_weekDragActive) return;
-
-      if (_isSelectedDateAlreadyCentered()) {
-        _needsCenterOnSelected = false;
-        return;
-      }
-
-      _needsCenterOnSelected = false;
-      _scheduleCenterSelected(animate: true, layoutSettleFrames: 1);
     }
   }
 
   @override
   void dispose() {
     _move.removeListener(_onMoveActiveChanged);
+    _dayHighlight.dispose();
     _carouselController.dispose();
     _move.dispose();
     super.dispose();

@@ -12,6 +12,9 @@ abstract final class AlmanacScroll {
   /// Prefetch списков (inbox, события дня, настройки).
   static const double listCacheExtent = 800;
 
+  /// Горизонтальные чипы палитры (~44 px), без prefetch на 800 px.
+  static const double chipCacheExtent = 64;
+
   /// Prefetch длинных календарных лент (agenda, year).
   static const double calendarCacheExtent = 960;
 
@@ -19,10 +22,18 @@ abstract final class AlmanacScroll {
   static const double weekColumnCacheExtent = 480;
 
   /// Сколько колонок карусели держать за кадром.
+  /// 8 колонок: ≥1 экран для 7 дней и запас для 3 дней.
   static const int carouselPrefetchColumns = 8;
 
   static const ScrollViewKeyboardDismissBehavior keyboardDismiss =
       ScrollViewKeyboardDismissBehavior.onDrag;
+
+  /// Физика панели: платформенный bounce/clamp + всегда можно тянуть.
+  static ScrollPhysics sheetPhysics(BuildContext context) {
+    return AlwaysScrollableScrollPhysics(
+      parent: ScrollConfiguration.of(context).getScrollPhysics(context),
+    );
+  }
 
   /// Мышь и тачпад на десктопе 144 Гц, стилус на планшетах.
   static const Set<PointerDeviceKind> dragDevices = {
@@ -117,4 +128,23 @@ double almanacDisplayRefreshRate() {
     }
   }
   return 60;
+}
+
+/// Единственный вертикальный скроллер внутри панели с `scrollable: false`.
+class AlmanacSheetPrimaryScroll extends StatelessWidget {
+  const AlmanacSheetPrimaryScroll({super.key, required this.slivers});
+
+  final List<Widget> slivers;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomScrollView(
+      primary: false,
+      physics: AlmanacScroll.sheetPhysics(context),
+      cacheExtent: AlmanacScroll.listCacheExtent,
+      keyboardDismissBehavior: AlmanacScroll.keyboardDismiss,
+      clipBehavior: Clip.hardEdge,
+      slivers: slivers,
+    );
+  }
 }

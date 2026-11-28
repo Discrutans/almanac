@@ -40,7 +40,7 @@
 |------|------------|
 | [self-hosted.md](self-hosted.md) | Развёртывание FastAPI (Docker, LAN) |
 | [platform-api.md](platform-api.md) | REST `/v1`, WebSocket сессий |
-| [inbox-unified-api-note.md](inbox-unified-api-note.md) | Optional future unified inbox API |
+| [mini-server.md](mini-server.md) | Спецификация данных, FastAPI и мини-сервера |
 
 ### Процессы
 

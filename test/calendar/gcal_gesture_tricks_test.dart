@@ -228,6 +228,8 @@ void main() {
 
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+    expect(find.byTooltip('Ещё'), findsNothing);
+    expect(find.byIcon(Icons.more_horiz_rounded), findsNothing);
     expect(find.byTooltip('Дублировать'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Дублировать'));

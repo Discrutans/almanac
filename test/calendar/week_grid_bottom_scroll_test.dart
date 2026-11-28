@@ -4,6 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('autoscroll defaults to a 48px edge at constant speed', () {
+    final scroller = WeekCarouselDragAutoScroller(viewportKey: GlobalKey());
+    expect(scroller.edgeZone, 48);
+  });
+
   test('bottom-align pad is zero when axis fills viewport', () {
     expect(
       weekTimedBottomAlignPad(axisHeight: 600, viewportHeight: 500),
@@ -74,7 +79,7 @@ void main() {
       timedTopInset: () => 80,
       onVerticalScrollBy: deltas.add,
       maxSpeed: 14,
-      edgeZone: 56,
+      edgeZone: 48,
     );
     addTearDown(scroller.dispose);
 
@@ -141,7 +146,7 @@ void main() {
       onScrollBy: hDeltas.add,
       onVerticalScrollBy: vDeltas.add,
       timedTopInset: () => 0,
-      edgeZone: 56,
+      edgeZone: 48,
       maxSpeed: 14,
     );
     addTearDown(scroller.dispose);
@@ -154,6 +159,71 @@ void main() {
 
     expect(hDeltas, isNotEmpty);
     expect(hDeltas.every((d) => d < 0), isTrue);
+    scroller.stop();
+    hDeltas.clear();
+
+    scroller.updateDragPosition(Offset(origin.dx + 10, origin.dy + 300));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    final nearEdge = List<double>.from(hDeltas);
+    scroller.stop();
+    hDeltas.clear();
+
+    scroller.updateDragPosition(Offset(origin.dx + 40, origin.dy + 300));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(hDeltas, isNotEmpty);
+    expect(hDeltas.first, closeTo(nearEdge.first, 0.01));
+    scroller.stop();
+  });
+
+  testWidgets('autoscroller at max extent asks to extend window, not rebuild', (
+    tester,
+  ) async {
+    final viewportKey = GlobalKey();
+    final controller = ScrollController();
+    final shifts = <bool>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            key: viewportKey,
+            width: 400,
+            height: 600,
+            child: ListView(
+              controller: controller,
+              scrollDirection: Axis.horizontal,
+              children: const [SizedBox(width: 800, height: 600)],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+
+    final scroller = WeekCarouselDragAutoScroller(
+      viewportKey: viewportKey,
+      scrollController: controller,
+      onScrollBy: (_) {},
+      onShiftWeek: shifts.add,
+      weekShiftHoldDuration: Duration.zero,
+      edgeZone: 48,
+      maxSpeed: 14,
+    );
+    addTearDown(scroller.dispose);
+
+    final box = viewportKey.currentContext!.findRenderObject()! as RenderBox;
+    final origin = box.localToGlobal(Offset.zero);
+    scroller.updateDragPosition(Offset(origin.dx + 390, origin.dy + 300));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 16));
+
+    expect(shifts, isNotEmpty);
+    expect(shifts.every((next) => next), isTrue);
     scroller.stop();
   });
 }

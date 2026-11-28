@@ -22,8 +22,8 @@
 - [x] Deep links: `https://domain/join/:token`, `almanac://join/:token?server=`
 - [x] Guest server origin from HTTPS deep link
 - [x] Pending inbox (remote vs local)
-- [x] Auto-sync snapshot on local persist (debounced)
-- [x] Platform bootstrap: verify workspace, device id registration, poll pending 45s
+- [x] Auto-sync snapshot on local persist (`schedulePush`, delay 0)
+- [x] Platform bootstrap: verify workspace, device id registration, poll pending 10s
 - [x] iOS Associated Domains — `Runner.entitlements` подключён в Xcode project
 - [x] Подтверждение booking → событие в календаре (inbox + session page)
 - [x] Закрытие сессии владельцем (кнопка ✕ в AppBar)

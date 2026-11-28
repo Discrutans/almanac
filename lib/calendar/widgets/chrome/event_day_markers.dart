@@ -44,8 +44,68 @@ enum EventDayMarkerStyle {
   /// Горизонтальные полоски (список, agenda).
   bars,
 
-  /// Круглые точки (месяц, год).
+  /// Иконки типа записи, как в списке (месяц).
   dots,
+}
+
+/// Иконка типа записи в месячной сетке — те же значки, что в списке.
+IconData eventDayMarkerIconFor(AppEvent event) {
+  if (event.entrySource == CalendarEntrySource.booking ||
+      event.entrySource == CalendarEntrySource.bookingPending ||
+      event.entrySource == CalendarEntrySource.bookingSlot ||
+      event.entrySource == CalendarEntrySource.bookingOffer) {
+    return Icons.event_available_outlined;
+  }
+  switch (event.kind) {
+    case CalendarEntryKind.event:
+      return Icons.event_outlined;
+    case CalendarEntryKind.note:
+      return Icons.sticky_note_2_outlined;
+    case CalendarEntryKind.checklist:
+      return Icons.checklist_rtl_outlined;
+    case CalendarEntryKind.savingsGoal:
+      return Icons.savings_outlined;
+  }
+}
+
+String eventDayMarkerKindKey(AppEvent event) {
+  if (event.isFromWorkSchedule) return 'schedule';
+  switch (event.entrySource) {
+    case CalendarEntrySource.booking:
+    case CalendarEntrySource.bookingPending:
+    case CalendarEntrySource.bookingSlot:
+    case CalendarEntrySource.bookingOffer:
+      return 'booking';
+    case CalendarEntrySource.personal:
+    case CalendarEntrySource.scheduleGenerated:
+    case CalendarEntrySource.scheduleOverride:
+    case CalendarEntrySource.savingsGoalProjected:
+    case CalendarEntrySource.guestCalendar:
+      return event.kind.name;
+  }
+}
+
+/// Сначала по одному значку каждого типа, затем остальные до [maxVisible].
+List<AppEvent> selectVisibleDayMarkers(List<AppEvent> ordered, int maxVisible) {
+  if (maxVisible <= 0 || ordered.isEmpty) return const [];
+  if (ordered.length <= maxVisible) return List<AppEvent>.from(ordered);
+
+  final picked = <AppEvent>[];
+  final pickedIds = <String>{};
+  final seenKinds = <String>{};
+
+  for (final event in ordered) {
+    if (picked.length >= maxVisible) return picked;
+    if (seenKinds.add(eventDayMarkerKindKey(event))) {
+      picked.add(event);
+      pickedIds.add(event.id);
+    }
+  }
+  for (final event in ordered) {
+    if (picked.length >= maxVisible) break;
+    if (pickedIds.add(event.id)) picked.add(event);
+  }
+  return picked;
 }
 
 /// Цветные маркеры событий в ячейке даты.
@@ -87,13 +147,16 @@ class EventDayMarkers extends StatelessWidget {
   final bool showPlusWhenOverflow;
 
   Color _markerColor(AppEvent event, ProfileHighlightColors highlight) {
-    return activeProfileId == null
+    final resolved = event.isFromWorkSchedule
+        ? event.color
+        : activeProfileId == null
         ? AlmanacBrand.resolveEventAccentColor(event.color, highlight.accentEnd)
         : eventMarkerColor(
             event,
             activeProfileId!,
             accentEnd: highlight.accentEnd,
           );
+    return resolved;
   }
 
   @override
@@ -107,7 +170,7 @@ class EventDayMarkers extends StatelessWidget {
         ? events
         : prioritizeEventsForProfile(events, activeProfileId!);
 
-    final visible = ordered.take(maxVisible).toList();
+    final visible = selectVisibleDayMarkers(ordered, maxVisible);
 
     final hidden = events.length - visible.length;
 
@@ -219,13 +282,10 @@ class _EventDotsRow extends StatelessWidget {
         children: [
           for (var i = 0; i < visible.length; i++) ...[
             if (i > 0) SizedBox(width: _gap),
-            Container(
-              width: _dotSize,
-              height: _dotSize,
-              decoration: BoxDecoration(
-                color: colorFor(visible[i]),
-                shape: BoxShape.circle,
-              ),
+            _EventKindMarker(
+              event: visible[i],
+              size: _dotSize,
+              color: colorFor(visible[i]),
             ),
           ],
           if (hidden > 0 && showOverflowCount) ...[
@@ -260,11 +320,11 @@ class _EventDotsRow extends StatelessWidget {
   }
 }
 
-/// Размер круглой точки в ячейке даты.
+/// Размер значка в ячейке даты.
 double eventDotMarkerSize({required bool compact, bool dense = false}) {
-  if (dense) return 4.0;
-  if (compact) return 7.0;
-  return 9.0;
+  if (dense) return 9.0;
+  if (compact) return 12.0;
+  return 14.0;
 }
 
 /// Кегль подписи «+N» у точек.
@@ -272,6 +332,29 @@ double eventDotOverflowFontSize({required bool compact, bool dense = false}) {
   if (dense) return 7.0;
   if (compact) return 10.0;
   return 11.5;
+}
+
+class _EventKindMarker extends StatelessWidget {
+  const _EventKindMarker({
+    required this.event,
+    required this.size,
+    required this.color,
+  });
+
+  final AppEvent event;
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = eventDayMarkerIconFor(event);
+    return SizedBox(
+      key: ValueKey<String>('event-icon-${event.kind.name}-${event.id}'),
+      width: size,
+      height: size,
+      child: Icon(icon, size: size, color: color),
+    );
+  }
 }
 
 /// Высота полосы маркеров под ячейкой даты.

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kalender/kalender.dart';
 import 'package:almanac/calendar/calendar_types.dart';
+import 'package:almanac/calendar/event_time_interval.dart';
 import 'package:almanac/calendar/event_time_utils.dart';
 import 'package:almanac/calendar/services/calendar_event_service.dart';
 import 'package:almanac/data/events/event_repository.dart';
@@ -30,6 +31,28 @@ void main() {
       expect(moved.start.toLocal().hour, 7);
       expect(moved.start.toLocal().minute, 14);
       expect(moved.startTime, '07:14');
+    });
+
+    test('keeps a multi-day span when moving the start date', () {
+      final event = AppEvent(
+        id: 'span-1',
+        dateTimeRange: DateTimeRange(
+          start: DateTime(2026, 11, 1, 8),
+          end: DateTime(2026, 11, 3, 10, 30),
+        ),
+        title: 'Trip',
+        startTime: '08:00',
+        endTime: '10:30',
+        color: Colors.blue,
+        interaction: EventInteraction.allowNone(),
+      );
+
+      final moved = shiftEventToCalendarDate(event, DateTime(2026, 11, 10));
+
+      expect(moved.start.toLocal(), DateTime(2026, 11, 10, 8));
+      expect(moved.end.toLocal(), DateTime(2026, 11, 12, 10, 30));
+      expect(moved.startTime, '08:00');
+      expect(moved.endTime, '10:30');
     });
 
     test('moves note to date-only range', () {
@@ -305,6 +328,98 @@ void main() {
       expect(moved.isOnDate(DateTime(2026, 6, 23)), isTrue);
       expect(moved.startTime, '14:15');
       expect(moved.endTime, '15:45');
+    });
+
+    test('keeps extraIntervals when moving a split event to another day', () {
+      final scheduleRepo = InMemoryCyclicWorkScheduleRepository(
+        seedDemoData: false,
+      );
+      final repo = InMemoryEventRepository(
+        scheduleRepository: scheduleRepo,
+        seedDemoData: false,
+      );
+      final event = AppEvent(
+        id: 'split-1',
+        dateTimeRange: DateTimeRange(
+          start: DateTime(2026, 11, 1, 10),
+          end: DateTime(2026, 11, 1, 11),
+        ),
+        title: 'Sport',
+        startTime: '10:00',
+        endTime: '11:00',
+        extraIntervals: const [
+          EventTimeInterval(startTime: '19:00', endTime: '20:00'),
+        ],
+        color: Colors.teal,
+        interaction: EventInteraction.allowNone(),
+      );
+      repo.addEvent(profileId: 'default', event: event);
+
+      final combined = CombinedEventRepository(repo, {'default'});
+      final service = CalendarEventService(
+        eventRepository: repo,
+        combinedRepository: combined,
+        activeProfileId: 'default',
+      );
+
+      service.movePersonalEventToDateTime(
+        event: event,
+        targetDate: DateTime(2026, 11, 4),
+        startTime: const TimeOfDay(hour: 10, minute: 0),
+      );
+
+      final moved = repo
+          .getMasterEvents(profileId: 'default')
+          .firstWhere((item) => item.id == 'split-1');
+      expect(moved.start.toLocal(), DateTime(2026, 11, 4, 10));
+      expect(moved.end.toLocal(), DateTime(2026, 11, 4, 11));
+      expect(moved.startTime, '10:00');
+      expect(moved.endTime, '11:00');
+      expect(moved.extraIntervals, hasLength(1));
+      expect(moved.extraIntervals.single.startTime, '19:00');
+      expect(moved.extraIntervals.single.endTime, '20:00');
+    });
+
+    test('keeps a multi-day span when dropping onto a new start time', () {
+      final scheduleRepo = InMemoryCyclicWorkScheduleRepository(
+        seedDemoData: false,
+      );
+      final repo = InMemoryEventRepository(
+        scheduleRepository: scheduleRepo,
+        seedDemoData: false,
+      );
+      final event = AppEvent(
+        id: 'span-2',
+        dateTimeRange: DateTimeRange(
+          start: DateTime(2026, 11, 1, 8),
+          end: DateTime(2026, 11, 3, 10, 30),
+        ),
+        title: 'Trip',
+        startTime: '08:00',
+        endTime: '10:30',
+        color: Colors.blue,
+        interaction: EventInteraction.allowNone(),
+      );
+      repo.addEvent(profileId: 'default', event: event);
+
+      final combined = CombinedEventRepository(repo, {'default'});
+      final service = CalendarEventService(
+        eventRepository: repo,
+        combinedRepository: combined,
+        activeProfileId: 'default',
+      );
+
+      service.movePersonalEventToDateTime(
+        event: event,
+        targetDate: DateTime(2026, 11, 10),
+        startTime: const TimeOfDay(hour: 14, minute: 0),
+      );
+
+      final moved = repo
+          .getMasterEvents(profileId: 'default')
+          .firstWhere((item) => item.id == 'span-2');
+      expect(moved.start.toLocal(), DateTime(2026, 11, 10, 14));
+      expect(moved.end.toLocal(), DateTime(2026, 11, 12, 16, 30));
     });
 
     test('allows drop onto a conflicting timed event', () {

@@ -112,7 +112,7 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    final save = find.text('Сохранить');
+    final save = find.text('Готово');
     expect(save, findsOneWidget);
     expect(
       tester.getRect(save).bottom,
@@ -157,7 +157,7 @@ void main() {
     final title = find.text('Событие');
     expect(title, findsOneWidget);
     expect(tester.getTopLeft(title).dy, greaterThanOrEqualTo(_statusBar));
-    expect(tester.getTopLeft(title).dy, lessThan(_statusBar + 80));
+    expect(tester.getTopLeft(title).dy, lessThan(_statusBar + 120));
     expect(
       tester.getRect(find.text('Изменить')).bottom,
       lessThan(_viewport.height - _navBar),

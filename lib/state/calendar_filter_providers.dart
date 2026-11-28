@@ -4,18 +4,30 @@ import '../calendar/calendar_types.dart';
 /// Активный фильтр по цветам событий (ARGB32). Пустой набор — показывать все.
 final eventColorFilterProvider = StateProvider<Set<int>>((ref) => {});
 
-void clearEventColorFilter(WidgetRef ref) {
-  ref.read(eventColorFilterProvider.notifier).state = {};
+/// Отдельный фильтр по цветам записей входящих.
+/// Проверено 2026-11-03: не менять без явного запроса.
+final inboxColorFilterProvider = StateProvider<Set<int>>((ref) => {});
+
+void clearEventColorFilter(
+  WidgetRef ref, {
+  StateProvider<Set<int>>? provider,
+}) {
+  ref.read((provider ?? eventColorFilterProvider).notifier).state = {};
 }
 
-void toggleEventColorFilter(WidgetRef ref, int colorValue) {
-  final current = {...ref.read(eventColorFilterProvider)};
+void toggleEventColorFilter(
+  WidgetRef ref,
+  int colorValue, {
+  StateProvider<Set<int>>? provider,
+}) {
+  final target = provider ?? eventColorFilterProvider;
+  final current = {...ref.read(target)};
   if (current.contains(colorValue)) {
     current.remove(colorValue);
   } else {
     current.add(colorValue);
   }
-  ref.read(eventColorFilterProvider.notifier).state = current;
+  ref.read(target.notifier).state = current;
 }
 
 List<int> collectEventColorValues(List<AppEvent> events) {

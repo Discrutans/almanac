@@ -89,31 +89,35 @@ class CalendarDayBadge extends StatelessWidget {
               ]
             : null,
       ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            l10n.shortWeekday(date.weekday).toUpperCase(),
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              fontSize: weekdayFontSize,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.4,
-              height: 1.1,
-              color: isWeekend
-                  ? almanac.weekend.withValues(alpha: 0.95)
-                  : scheme.onSurfaceVariant,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              l10n.shortWeekday(date.weekday).toUpperCase(),
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                fontSize: weekdayFontSize,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
+                height: 1.1,
+                color: isWeekend
+                    ? almanac.weekend.withValues(alpha: 0.95)
+                    : scheme.onSurfaceVariant,
+              ),
             ),
-          ),
-          Text(
-            '${date.day}',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-              height: 1,
-              fontSize: dayFontSize,
-              color: accent,
+            Text(
+              '${date.day}',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                height: 1,
+                fontSize: dayFontSize,
+                color: accent,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
 

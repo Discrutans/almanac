@@ -219,7 +219,7 @@ class AlmanacLoadingOverlay extends StatelessWidget {
         if (visible)
           Positioned.fill(
             child: ColoredBox(
-              color: Colors.black.withValues(alpha: 0.12),
+              color: Theme.of(context).colorScheme.scrim.withValues(alpha: 0.12),
               child: Center(
                 child: Material(
                   elevation: AlmanacElevation.raised,
@@ -251,63 +251,6 @@ class AlmanacLoadingOverlay extends StatelessWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-/// Компактная подсказка со скруглёнными углами (список, agenda, лист дня).
-class AlmanacHintBanner extends StatelessWidget {
-  const AlmanacHintBanner({
-    super.key,
-    required this.icon,
-    required this.message,
-    required this.dismissLabel,
-    required this.onDismiss,
-  });
-
-  final IconData icon;
-  final String message;
-  final String dismissLabel;
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    return Material(
-      color: scheme.surfaceContainerHighest.withValues(alpha: 0.62),
-      elevation: 0,
-      borderRadius: AlmanacRadius.card,
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AlmanacSpacing.sm,
-          vertical: AlmanacSpacing.xs,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Icon(icon, size: 20, color: scheme.onSurfaceVariant),
-            const SizedBox(width: AlmanacSpacing.sm),
-            Expanded(
-              child: Text(
-                message,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-            TextButton(
-              onPressed: onDismiss,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AlmanacSpacing.xs,
-                ),
-              ),
-              child: Text(dismissLabel),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -37,17 +37,17 @@ class _GuestCalendarSectionState extends ConsumerState<_GuestCalendarSection> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final profileId = ref.watch(activeProfileIdProvider);
-    final feeds = ref
-        .watch(localDataStoreProvider)
-        .guestCalendarsFor(profileId);
+    ref.watch(calendarEventsProvider.select((state) => state.events.length));
+    final feeds = ref.read(localDataStoreProvider).guestCalendarsFor(profileId);
 
     return AlmanacCard(
+      elevated: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             l10n.guestCalendarTitle,
-            style: Theme.of(context).textTheme.titleSmall,
+            style: AlmanacSettingsType.cardTitle(context),
           ),
           const SizedBox(height: AlmanacSpacing.xs),
           TextField(
@@ -76,7 +76,10 @@ class _GuestCalendarSectionState extends ConsumerState<_GuestCalendarSection> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: Text('${feed.cachedEvents.length}'),
+                trailing: Text(
+                  '${feed.cachedEvents.length}',
+                  style: AlmanacSettingsType.trailing(context),
+                ),
               ),
           ],
         ],

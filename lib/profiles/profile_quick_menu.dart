@@ -4,6 +4,7 @@ import '../core/localization/app_localizations.dart';
 import '../state/app_providers.dart';
 import '../core/theme/almanac_tokens.dart';
 import '../core/ui/almanac_avatar.dart';
+import 'profile_manager_sheet.dart';
 
 /// Панель быстрого выбора профиля — только включение/выключение.
 class ProfileQuickMenuPanel extends ConsumerWidget {
@@ -11,12 +12,14 @@ class ProfileQuickMenuPanel extends ConsumerWidget {
     super.key,
     required this.onClose,
     required this.hostContext,
+    this.onManageProfiles,
   });
 
   static const double minWidth = 280;
 
   final VoidCallback onClose;
   final BuildContext hostContext;
+  final VoidCallback? onManageProfiles;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -66,7 +69,7 @@ class ProfileQuickMenuPanel extends ConsumerWidget {
           for (final profile in state.profiles)
             _ProfileListTile(
               name: profile.name,
-              seedColor: profile.seedColor,
+              seedColor: profile.accentColor,
               isActive: profile.id == state.active.id,
               isVisible: state.isVisible(profile.id),
               canToggleVisibility:
@@ -79,6 +82,21 @@ class ProfileQuickMenuPanel extends ConsumerWidget {
               },
               onToggleVisibility: () => notifier.toggleVisible(profile.id),
             ),
+          const Divider(height: 1),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.manage_accounts_outlined),
+            title: Text(l10n.manageProfiles),
+            onTap: () {
+              onClose();
+              final open = onManageProfiles;
+              if (open != null) {
+                open();
+              } else {
+                ProfileManagerSheet.show(hostContext);
+              }
+            },
+          ),
           const SizedBox(height: AlmanacSpacing.xxs),
         ],
       ),

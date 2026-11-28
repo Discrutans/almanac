@@ -93,7 +93,7 @@ void main() {
     await tester.enterText(find.byWidget(titleField), 'Overlap ok');
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(AlmanacAsyncFilledButton));
+    await tester.tap(find.byType(AlmanacDoneButton));
     await tester.pumpAndSettle();
 
     expect(saved, isNotNull);

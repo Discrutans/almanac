@@ -6,6 +6,7 @@ import 'package:almanac/calendar/widgets/week/week_day_column.dart';
 import 'package:almanac/calendar/widgets/week/week_hour_event_tile.dart';
 import 'package:almanac/core/localization/app_localizations.dart';
 import 'package:almanac/core/theme/almanac_theme.dart';
+import 'package:almanac/core/ui/almanac_link_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -85,11 +86,54 @@ void main() {
 
     expect(find.byType(EventPreviewSheet), findsOneWidget);
     expect(find.text('Встреча'), findsOneWidget);
-    expect(find.text('10:46 - 12:46'), findsOneWidget);
+    expect(find.text('10:46–12:46'), findsOneWidget);
     expect(find.text('Обсудить смету'), findsOneWidget);
     expect(find.text('Изменить'), findsOneWidget);
     expect(find.text('Редактировать событие'), findsNothing);
     expect(find.text('Сохранить'), findsNothing);
+    expect(find.byIcon(Icons.more_horiz_rounded), findsNothing);
+    expect(find.byTooltip('Ещё'), findsNothing);
+  });
+
+  testWidgets('preview turns a url in notes into a tappable link', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(400, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Builder(
+            builder: (context) {
+              return TextButton(
+                onPressed: () {
+                  EventPreviewSheet.show(
+                    context: context,
+                    event: _timedEvent().copyWith(
+                      notes: 'Созвон https://meet.example.com/abc',
+                    ),
+                    activeProfileId: 'default',
+                    onSave:
+                        (
+                          _, {
+                          recurrenceScope = RecurrenceEditScope.wholeSeries,
+                        }) async {},
+                  );
+                },
+                child: const Text('open'),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlmanacLinkText), findsWidgets);
+    expect(find.textContaining('meet.example.com'), findsOneWidget);
   });
 
   testWidgets('edit button reveals the form in the same sheet', (tester) async {
@@ -130,7 +174,7 @@ void main() {
 
     expect(find.byType(EventPreviewSheet), findsOneWidget);
     expect(find.byType(EditEventDialog), findsOneWidget);
-    expect(find.text('Сохранить'), findsOneWidget);
+    expect(find.text('Готово'), findsOneWidget);
     expect(find.text('Изменить'), findsNothing);
     expect(find.text('Редактировать событие'), findsNothing);
 
@@ -181,9 +225,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('Встреча'));
+    await tester.ensureVisible(find.text('10:46 -'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Встреча'));
+    await tester.tap(find.text('10:46 -'));
     await tester.pumpAndSettle();
 
     expect(find.byType(EventPreviewSheet), findsOneWidget);
@@ -193,7 +237,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('preview sheet fills the window', (tester) async {
+  testWidgets('preview sheet opens as an expanded card', (tester) async {
     const viewport = Size(400, 800);
     await tester.binding.setSurfaceSize(viewport);
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -228,12 +272,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Событие'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('Событие')).dy, lessThan(80));
-    expect(tester.getTopLeft(find.text('Изменить')).dy, lessThan(160));
-    expect(
-      tester.getBottomLeft(find.text('Изменить')).dy,
-      lessThan(viewport.height * 0.35),
-    );
+    expect(find.text('Изменить'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Событие')).dy, greaterThan(40));
     expect(
       tester.getTopLeft(find.text('Изменить')).dx,
       greaterThan(viewport.width * 0.45),
@@ -276,7 +316,7 @@ void main() {
 
     expect(find.byType(EventPreviewSheet), findsOneWidget);
     expect(find.byType(EditEventDialog), findsOneWidget);
-    expect(find.text('Сохранить'), findsOneWidget);
+    expect(find.text('Готово'), findsOneWidget);
     expect(find.text('Изменить'), findsNothing);
   });
 
@@ -324,5 +364,111 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('checklist preview toggles a live checkbox', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    AppEvent current = AppEvent(
+      id: 'list-1',
+      dateTimeRange: DateTimeRange(
+        start: DateTime(2026, 10, 22),
+        end: DateTime(2026, 10, 23),
+      ),
+      title: 'Магазин',
+      startTime: '',
+      endTime: '',
+      color: Colors.teal,
+      kind: CalendarEntryKind.checklist,
+      checklist: const [
+        ChecklistItem(id: 'milk', title: 'Молоко'),
+        ChecklistItem(id: 'bread', title: 'Хлеб'),
+      ],
+      interaction: EventInteraction.allowNone(),
+    );
+
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Builder(
+            builder: (context) {
+              return TextButton(
+                onPressed: () {
+                  EventPreviewSheet.show(
+                    context: context,
+                    event: current,
+                    activeProfileId: 'default',
+                    onEventUpdated: (event) => current = event,
+                  );
+                },
+                child: const Text('open'),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Молоко'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Не выполнено').first);
+    await tester.pumpAndSettle();
+    expect(current.checklist.first.completed, isTrue);
+  });
+
+  testWidgets('preview shows duplicate and delete icon buttons, not a menu', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(400, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    var duplicated = false;
+    var deleted = false;
+
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Builder(
+            builder: (context) {
+              return TextButton(
+                onPressed: () {
+                  EventPreviewSheet.show(
+                    context: context,
+                    event: _timedEvent(),
+                    activeProfileId: 'default',
+                    onDuplicate: (_) async => duplicated = true,
+                    onDelete: (_) async {
+                      deleted = true;
+                    },
+                  );
+                },
+                child: const Text('open'),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Ещё'), findsNothing);
+    expect(find.byIcon(Icons.more_horiz_rounded), findsNothing);
+    expect(find.byIcon(Icons.copy_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Дублировать'));
+    await tester.pumpAndSettle();
+    expect(duplicated, isTrue);
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Удалить'));
+    await tester.pumpAndSettle();
+    expect(deleted, isTrue);
   });
 }

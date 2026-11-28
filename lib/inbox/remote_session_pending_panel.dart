@@ -6,8 +6,8 @@ import '../core/router/app_router.dart';
 import '../core/theme/almanac_tokens.dart';
 import '../core/ui/almanac_card.dart';
 import '../core/ui/almanac_feedback.dart';
+import '../booking/booking_calendar_helpers.dart';
 import '../platform/session_types.dart';
-import '../sessions/session_booking_calendar.dart';
 import '../state/session_pending_providers.dart';
 
 class RemoteSessionPendingPanel extends ConsumerWidget {

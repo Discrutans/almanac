@@ -3,6 +3,8 @@ part of 'calendar_screen.dart';
 mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
   bool _isBusy = false;
   WeekGridSlot? _weekSelectedSlot;
+  Future<void> _eventWrites = Future.value();
+  int _eventWriteGeneration = 0;
 
   CalendarEventService _eventService() {
     return CalendarEventService(
@@ -23,8 +25,6 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     return YdbOfferBookingService(
       events: _eventService(),
       lockGuard: _lockGuard(),
-      sync: ref.read(remoteSyncServiceProvider),
-      autoSync: ref.read(remoteAutoSyncSchedulerProvider),
     );
   }
 
@@ -81,25 +81,13 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     return result;
   }
 
-  void _dismissSwipeHint() {
-    ref.read(localDataStoreProvider).markSwipeActionsHintSeen();
-    setState(() {});
-  }
-
-  void _dismissWeekDragHint() {
-    ref.read(localDataStoreProvider).markWeekDragHintSeen();
-    setState(() {});
-  }
-
   void _showDayDateActions(DateTime date) {
     final access = ref.read(activeProfileAccessProvider);
     unawaited(
       DayDateActionsSheet.show(
         context: context,
         date: date,
-        canCreate: access.canCreateEvents ||
-            access.canJoinBooking ||
-            access.canBookOnly,
+        canCreate: access.canCreateEvents || access.canBookOnly,
         onCreate: () {
           ref.read(calendarNavigationProvider.notifier).selectDate(date);
           unawaited(_createEvent(date));
@@ -108,16 +96,14 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
           ref.read(calendarNavigationProvider.notifier).selectDate(date);
           _showDaySheet(date);
         },
+        onOpenWeek: () {
+          ref.read(calendarNavigationProvider.notifier).openWeekView(date);
+        },
       ),
     );
   }
 
   void _onDateLongPress(DateTime date) {
-    final nav = ref.read(calendarNavigationProvider);
-    if (nav.mode == CalendarMode.month) {
-      ref.read(calendarNavigationProvider.notifier).openWeekView(date);
-      return;
-    }
     _showDayDateActions(date);
   }
 
@@ -125,11 +111,22 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     final nav = ref.read(calendarNavigationProvider);
     final navNotifier = ref.read(calendarNavigationProvider.notifier);
     if (nav.mode == CalendarMode.month) {
-      navNotifier.selectDate(date);
-      _showDaySheet(date);
+      if (isSameCalendarDay(nav.selectedDate, date)) {
+        _showDaySheet(date);
+      } else {
+        navNotifier.selectDate(date);
+      }
+      return;
+    }
+    if (nav.mode == CalendarMode.year) {
+      navNotifier.selectMonth(date);
       return;
     }
     if (nav.mode == CalendarMode.week) {
+      if (isSameCalendarDay(nav.selectedDate, date)) {
+        _showDaySheet(date);
+        return;
+      }
       navNotifier.selectDate(date);
       if (_weekSelectedSlot != null && !_weekSelectedSlot!.isOnDate(date)) {
         setState(() => _weekSelectedSlot = null);
@@ -140,82 +137,85 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
   }
 
   void _showDaySheet(DateTime date) {
-    final activeProfileId = ref.read(activeProfileIdProvider);
-    final access = ref.read(activeProfileAccessProvider);
-    final l10n = AppLocalizations.of(context);
-
-    unawaited(
-      DayEventsSheet.show(
-        context: context,
-        date: date,
-        activeProfileId: activeProfileId,
-        onViewEvent: _viewEvent,
-        onEditEvent: _viewEvent,
-        onDeleteEvent: _deleteEvent,
-        onCreateEvent: () => unawaited(_createEvent(date)),
-        createLabel: access.canBookOnly ? l10n.bookAppointmentAction : null,
-        onEventUpdated: _updateEvent,
-        onShiftQuickAction: access.canManageSchedules
-            ? _applyShiftQuickAction
-            : null,
-        showSwipeHint: !ref.read(localDataStoreProvider).swipeActionsHintSeen,
-        onSwipeHintDismissed: _dismissSwipeHint,
-        onOpenWeekView: () {
-          ref.read(calendarNavigationProvider.notifier).openWeekView(date);
-        },
-      ),
-    );
-  }
-
-  Future<void> _editEventInPreview(AppEvent event) async {
-    if (event.entrySource == CalendarEntrySource.bookingSlot) {
-      await _viewEvent(event);
-      return;
-    }
-    if (await _isLockedByOther(event)) {
-      if (mounted) {
-        AlmanacFeedback.showError(
-          context,
-          AppLocalizations.of(context).eventLockedByOther,
-        );
-      }
-      await _viewEvent(event);
-      return;
-    }
-    await _viewEvent(event, startInEdit: true);
+    (this as _CalendarScreenState)._openDayEventsPage(date);
   }
 
   Future<void> _openEventById(String eventId) async {
-    final visible = ref.read(visibleProfileIdsProvider);
-    final repo = ref.read(eventRepositoryProvider);
-    AppEvent? found;
-    for (final profileId in visible) {
-      for (final event in repo.getMasterEvents(profileId: profileId)) {
-        if (event.id == eventId) {
-          found = event.copyWith(contextProfileId: profileId);
-          break;
-        }
-      }
-      if (found != null) break;
-    }
+    AppEvent? found = _lookupEvent(eventId);
     if (found == null) {
-      for (final event in ref.read(calendarEventsProvider).events) {
-        if (event.id == eventId) {
-          found = event;
-          break;
-        }
-      }
+      await _pullVisibleCloudSpaces();
+      found = _lookupEvent(eventId);
     }
     if (found == null || !mounted) return;
+    ref
+        .read(calendarNavigationProvider.notifier)
+        .selectDate(found.start.toLocal());
     await _viewEvent(found);
+  }
+
+  AppEvent? _lookupEvent(String eventId) {
+    final profiles = ref.read(contextProfilesProvider).profiles;
+    return findEventAcrossProfiles(
+      repository: ref.read(eventRepositoryProvider),
+      profileIds: {
+        ...ref.read(visibleProfileIdsProvider),
+        for (final profile in profiles) profile.id,
+      },
+      eventId: eventId,
+      visibleEvents: ref.read(calendarEventsProvider).events,
+    );
+  }
+
+  Future<void> _pullVisibleCloudSpaces() async {
+    if (!isRemoteSpaceCloudReady()) return;
+    final cloud = ref.read(spaceCloudProvider);
+    final months = spaceSyncMonths(
+      subscribed: ref.read(almanacEntitlementProvider).isOwnerSubscribed,
+    );
+    final sync = SpaceSyncService(
+      cloud: cloud,
+      events: ref.read(eventRepositoryProvider),
+      store: ref.read(localDataStoreProvider),
+    );
+    try {
+      await sync.flushPending(
+        profiles: ref.read(contextProfilesProvider).profiles,
+        onQuota: () {
+          ref.read(spaceQuotaNoticeProvider.notifier).state = true;
+        },
+      );
+    } catch (_) {}
+    for (final profile in ref.read(contextProfilesProvider).profiles) {
+      if (profile.kind == ProfileKind.personal) continue;
+      try {
+        await sync.pullSpace(profile, months: months);
+      } catch (_) {}
+    }
+    if (mounted) _refreshEvents();
   }
 
   Future<void> _viewEvent(AppEvent event, {bool startInEdit = false}) async {
     if (!mounted) return;
-    if (event.entrySource == CalendarEntrySource.bookingSlot) {
+    if (SpaceSlotProjection.isCloudSlot(event)) {
       _openBookingSlotEvent(event);
       return;
     }
+    final screen = this as _CalendarScreenState;
+    if (!screen._shouldOpenViewEvent(event.id, startInEdit: startInEdit)) {
+      return;
+    }
+    try {
+      await _viewEventBody(event, startInEdit: startInEdit);
+    } finally {
+      screen._endOpeningViewEvent(event.id);
+    }
+  }
+
+  Future<void> _viewEventBody(
+    AppEvent event, {
+    bool startInEdit = false,
+  }) async {
+    if (!mounted) return;
     final activeProfileId = ref.read(activeProfileIdProvider);
     final access = _accessForEvent(event);
     final activeAccess = ref.read(activeProfileAccessProvider);
@@ -251,6 +251,10 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
       profileId: activeProfileId,
       guestName: profilesState.active.name,
     );
+    final ownSpaceBooking =
+        event.entrySource == CalendarEntrySource.booking &&
+        event.authorId != null &&
+        event.authorId == ref.read(spaceCloudProvider).currentUserId;
     String? actionLabel;
     Future<void> Function()? onAction;
     if (activeAccess.canBookOnly &&
@@ -258,65 +262,80 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
       actionLabel = l10n.bookThisSlot;
       onAction = () async {
         await _bookYdbOffer(event, alreadyConfirmed: true);
-        if (mounted) Navigator.of(context).pop();
+        if (mounted) (this as _CalendarScreenState)._closeOverlay();
+      };
+    } else if (ownSpaceBooking ||
+        (activeAccess.canCreateBookingSlots &&
+            event.entrySource == CalendarEntrySource.booking)) {
+      actionLabel = l10n.cancelBooking;
+      onAction = () async {
+        final cancelled = await _confirmAndCancelSpaceBooking(event);
+        if (cancelled && mounted) {
+          (this as _CalendarScreenState)._closeOverlay();
+        }
       };
     } else if (activeAccess.canCancelOwnBooking && ownBooking) {
       actionLabel = l10n.cancelBooking;
       onAction = () async {
         final cancelled = await _cancelOwnBooking(event);
-        if (cancelled && mounted) Navigator.of(context).pop();
+        if (cancelled && mounted) {
+          (this as _CalendarScreenState)._closeOverlay();
+        }
       };
     }
 
-    await EventPreviewSheet.show(
-      context: context,
-      event: event,
-      activeProfileId: activeProfileId,
-      profileLabel: profileLabel,
-      profileSeedColor: profileSeedColor,
-      onEventUpdated: access.canEditEvents ? _updateEvent : null,
-      onEditSavings: event.isSavingsGoal ? () => _editEvent(event) : null,
-      onDuplicate: access.canEditEvents && !event.isSavingsGoal
-          ? _duplicateEvent
-          : null,
-      existingEvents: event.isSavingsGoal
-          ? const []
-          : _eventService().conflictMasters(),
-      allowDelete:
-          event.capabilities.showDeleteInEditor &&
-          access.canDeleteEvents &&
-          !lockedByOther,
-      allowRevertOverride:
-          event.capabilities.canRevertOverride && access.canEditEvents,
-      allowEdit: access.canEditEvents && !lockedByOther,
-      onSave: event.isSavingsGoal || !access.canEditEvents || lockedByOther
-          ? null
-          : _persistEditedEvent(event),
-      onDelete: event.isSavingsGoal || lockedByOther
-          ? null
-          : _deleteEditedEvent(event),
-      onRevertOverride: event.isSavingsGoal ? null : _revertEditedEvent(event),
-      startInEdit: startInEdit && access.canEditEvents && !lockedByOther,
-      acquireEditLock: needsLock
-          ? () async {
-              final result = await guard.acquire(event.id);
-              return result.acquired;
-            }
-          : null,
-      releaseEditLock: needsLock ? () => guard.release(event.id) : null,
-      actionLabel: actionLabel,
-      onAction: onAction,
+    final screen = this as _CalendarScreenState;
+    if (!mounted || screen._openingViewEventId != event.id) return;
+    screen._openViewEventPage(
+      _ViewEventPageArgs(
+        event: _eventWithOwnerBookingAnswers(event, access),
+        activeProfileId: activeProfileId,
+        profileLabel: profileLabel,
+        profileSeedColor: profileSeedColor,
+        onEventUpdated: access.canEditEvents ? _updateEvent : null,
+        onEditSavings: event.isSavingsGoal ? () => _editEvent(event) : null,
+        onDuplicate: access.canEditEvents && !event.isSavingsGoal
+            ? _duplicateEvent
+            : null,
+        existingEvents: event.isSavingsGoal
+            ? const []
+            : _eventService().conflictMasters(),
+        allowDelete:
+            event.capabilities.showDeleteInEditor &&
+            access.canDeleteEvents &&
+            !lockedByOther,
+        allowRevertOverride:
+            event.capabilities.canRevertOverride && access.canEditEvents,
+        allowEdit: access.canEditEvents && !lockedByOther,
+        onSave: event.isSavingsGoal || !access.canEditEvents || lockedByOther
+            ? null
+            : _persistEditedEvent(event),
+        onDelete: event.isSavingsGoal || lockedByOther
+            ? null
+            : _deleteEditedEvent(event),
+        onRevertOverride: event.isSavingsGoal
+            ? null
+            : _revertEditedEvent(event),
+        startInEdit: startInEdit && access.canEditEvents && !lockedByOther,
+        acquireEditLock: needsLock && access.canEditEvents
+            ? () async {
+                final result = await guard.acquire(event.id);
+                return result.acquired;
+              }
+            : null,
+        releaseEditLock: needsLock && access.canEditEvents
+            ? () => guard.release(event.id)
+            : null,
+        actionLabel: actionLabel,
+        onAction: onAction,
+      ),
     );
   }
 
   Future<void> _duplicateEvent(AppEvent source) async {
     final day = source.start.toLocal();
     final date = DateTime(day.year, day.month, day.day);
-    await _createEntryForDate(
-      date,
-      kind: source.kind,
-      duplicateFrom: source,
-    );
+    await _createEntryForDate(date, kind: source.kind, duplicateFrom: source);
   }
 
   EditEventSaveCallback _persistEditedEvent(AppEvent original) {
@@ -430,6 +449,7 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     AppEvent event,
     DateTime targetDate, [
     TimeOfDay? startTime,
+    int intervalIndex = 0,
   ]) {
     if (!_accessForEvent(event).canEditEvents) return;
     if (event.isSavingsGoal) {
@@ -453,6 +473,7 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
             event: event,
             targetDate: targetDate,
             startTime: startTime,
+            intervalIndex: intervalIndex,
           );
           if (targetWeekStart != currentWeekStart) {
             navNotifier.selectDate(targetDate);
@@ -469,7 +490,12 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     );
   }
 
-  void _resizeWeekEvent(AppEvent event, int startMinutes, int endMinutes) {
+  void _resizeWeekEvent(
+    AppEvent event,
+    int startMinutes,
+    int endMinutes, [
+    int intervalIndex = 0,
+  ]) {
     if (!_accessForEvent(event).canEditEvents) return;
     if (!event.isTimed || !event.capabilities.canMoveOnWeekGrid) return;
 
@@ -482,6 +508,7 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
             event: event,
             startMinutes: startMinutes,
             endMinutes: endMinutes,
+            intervalIndex: intervalIndex,
           );
           if (mounted) _refreshEvents();
         } catch (error) {
@@ -584,6 +611,7 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
         event.entrySource == CalendarEntrySource.booking &&
         _accessForEvent(event).canReleaseBooking;
     final closeOffer = event.entrySource == CalendarEntrySource.bookingOffer;
+    final deletesSeries = event.hasRecurrence || event.isRecurrenceOccurrence;
     final confirmed = await showAlmanacConfirm(
       context: context,
       title: releaseSlot
@@ -595,6 +623,8 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
           ? l10n.releaseBookingConfirm
           : closeOffer
           ? l10n.closeBookingSlotConfirm
+          : deletesSeries
+          ? l10n.deleteRecurringEventConfirm
           : l10n.deleteEventConfirm,
       cancelLabel: l10n.cancel,
       confirmLabel: releaseSlot
@@ -615,12 +645,9 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     final l10n = AppLocalizations.of(context);
     await _runBusy(() async {
       await AlmanacFeedback.runGuarded(context, () async {
-        if (event.entrySource == CalendarEntrySource.booking &&
-            _accessForEvent(event).canReleaseBooking) {
-          _eventService().updatePersonalEvent(
-            source: event,
-            updated: BookingOfferEvents.released(event),
-          );
+        if (event.entrySource == CalendarEntrySource.booking) {
+          final cancelled = await _cancelSpaceBookingEvent(event);
+          if (!cancelled) return;
         } else {
           _eventService().deletePersonalEvent(event);
           await AttachmentStorage.deleteEventAttachments(event.id);
@@ -628,6 +655,28 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
         if (mounted) _refreshEvents();
       }, errorPrefix: l10n.eventDeleteError);
     });
+  }
+
+  void _onPreviousPeriod() {
+    final nav = ref.read(calendarNavigationProvider);
+    final notifier = ref.read(calendarNavigationProvider.notifier);
+    if (nav.mode == CalendarMode.agenda &&
+        ref.read(localDataStoreProvider).agendaBoard) {
+      notifier.previousDay();
+      return;
+    }
+    notifier.previousPeriod();
+  }
+
+  void _onNextPeriod() {
+    final nav = ref.read(calendarNavigationProvider);
+    final notifier = ref.read(calendarNavigationProvider.notifier);
+    if (nav.mode == CalendarMode.agenda &&
+        ref.read(localDataStoreProvider).agendaBoard) {
+      notifier.nextDay();
+      return;
+    }
+    notifier.nextPeriod();
   }
 
   Future<void> _updateEvent(AppEvent updated) async {
@@ -648,51 +697,168 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     });
   }
 
+  Future<void> _updateEvents(List<AppEvent> updated) async {
+    if (updated.isEmpty) return;
+    final writable = [
+      for (final event in updated)
+        if (_accessForEvent(event).canEditEvents) event,
+    ];
+    if (writable.isEmpty) return;
+    for (final event in writable) {
+      if (!_accessForEvent(event).needsEventLocks) continue;
+      if (!_lockGuard().locks.isLockedByOther(event.id)) continue;
+      if (mounted) {
+        AlmanacFeedback.showError(
+          context,
+          AppLocalizations.of(context).eventLockedByOther,
+        );
+      }
+      return;
+    }
+    ref.read(calendarEventsProvider.notifier).applyLocalEventUpdates(writable);
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
+    final generation = ++_eventWriteGeneration;
+    _eventWrites = _eventWrites.then((_) async {
+      if (!mounted) return;
+      try {
+        await AlmanacFeedback.runGuarded(context, () async {
+          final service = _eventService();
+          for (final event in writable) {
+            if (event.capabilities.editsCreateScheduleOverride) {
+              service.saveScheduleOverride(source: event, updated: event);
+            } else {
+              service.updatePersonalEvent(source: event, updated: event);
+            }
+          }
+          if (mounted && generation == _eventWriteGeneration) {
+            _refreshEvents();
+          }
+        }, errorPrefix: l10n.eventUpdateError);
+      } catch (_) {}
+    });
+  }
+
   Future<void> _applyShiftQuickAction(
     AppEvent event,
-    ShiftQuickAction action,
-  ) async {
+    ShiftQuickAction action, {
+    int? overtimeMinutes,
+  }) async {
     if (!_accessForEvent(event).canManageSchedules) return;
     final l10n = AppLocalizations.of(context);
     await _runBusy(() async {
       await AlmanacFeedback.runGuarded(context, () async {
-        _eventService().applyShiftQuickAction(source: event, action: action);
+        _eventService().applyShiftQuickAction(
+          source: event,
+          action: action,
+          overtimeMinutes: overtimeMinutes,
+        );
         if (mounted) _refreshEvents();
       }, errorPrefix: l10n.eventUpdateError);
     });
   }
 
   void _openBookingSlotEvent(AppEvent event) {
-    final parsed = AppEvent.parseBookingSlotEventId(event.id);
-    if (parsed == null) return;
-    _openBookingSession(parsed.token, slotId: parsed.slotId);
+    unawaited(_bookSpaceGridSlot(event));
   }
 
-  void _openBookingSession(String token, {String? slotId}) {
-    final path = slotId == null || slotId.isEmpty
-        ? '/session/$token'
-        : '/session/$token?slot=${Uri.encodeQueryComponent(slotId)}';
-    unawaited(ref.read(appRouterProvider).push(path));
-  }
-
-  String? _firstFreeSlotOnDate(PlatformSession session, DateTime date) {
-    final day = DateTime(date.year, date.month, date.day);
-    for (final slot in session.state.slots) {
-      final start = slot.start.toLocal();
-      if (start.year != day.year ||
-          start.month != day.month ||
-          start.day != day.day) {
-        continue;
-      }
-      if (!session.isSlotFull(slot.id)) return slot.id;
+  Future<void> _bookSpaceGridSlot(AppEvent event) async {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
+    final spaceId = event.contextProfileId?.isNotEmpty == true
+        ? event.contextProfileId!
+        : ref.read(activeProfileIdProvider);
+    final cloud = ref.read(spaceCloudProvider);
+    var space = await cloud.spaceById(spaceId);
+    if (!mounted) return;
+    if (space == null) {
+      AlmanacFeedback.showError(context, l10n.spaceCloudUnavailable);
+      return;
     }
-    return null;
+    try {
+      space = await ensureBookingOpenForOwner(
+        space: space,
+        uid: cloud.currentUserId,
+        open: () => cloud.setSpaceFlags(spaceId, bookingOpen: true),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      if (isSpaceSubscriptionError(error)) {
+        AlmanacFeedback.showError(context, l10n.bookingClosed);
+        return;
+      }
+      AlmanacFeedback.showError(context, error.toString());
+      return;
+    }
+    final services = await cloud.services(spaceId);
+    if (!mounted) return;
+    final service = SpaceSlotProjection.serviceForEvent(event, services);
+    Map<String, String> fields = const {};
+    final sessionFields = [
+      if (service != null && service.formFields.isNotEmpty)
+        ...service.formFields
+      else
+        for (final field in space.joinFields)
+          SessionFormField(
+            id: field.id,
+            label: field.label,
+            required: field.required,
+          ),
+    ];
+    if (sessionFields.isNotEmpty) {
+      final filled = await BookingOfferFormSheet.show(
+        context: context,
+        fields: sessionFields,
+        guestName: ref.read(contextProfilesProvider).active.name,
+      );
+      if (!mounted || filled == null) return;
+      fields = filled;
+    }
+    final serviceId = service?.id ?? 'service';
+    try {
+      final request = await cloud.bookSlot(
+        spaceId: spaceId,
+        serviceId: serviceId,
+        start: event.start,
+        end: event.end,
+        fields: fields,
+      );
+      SpaceSyncService(
+        cloud: cloud,
+        events: ref.read(eventRepositoryProvider),
+      ).persistBooking(
+        spaceId: spaceId,
+        request: request,
+        formFields: sessionFields,
+      );
+      ref.invalidate(spaceRequestsProvider(spaceId));
+      if (mounted) {
+        _refreshEvents();
+        AlmanacFeedback.showSuccess(context, l10n.bookingOfferBooked);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      if (isSpaceQuotaError(error)) {
+        ref.read(spaceQuotaNoticeProvider.notifier).state = true;
+        AlmanacFeedback.showError(context, l10n.spaceCloudFull);
+        return;
+      }
+      if (isSpaceSubscriptionError(error)) {
+        AlmanacFeedback.showError(context, l10n.bookingClosed);
+        return;
+      }
+      AlmanacFeedback.showError(context, error.toString());
+    }
   }
 
   Future<void> _bookYdbOffer(
     AppEvent offer, {
     bool alreadyConfirmed = false,
   }) async {
+    if (SpaceSlotProjection.isCloudSlot(offer)) {
+      await _bookSpaceGridSlot(offer);
+      return;
+    }
     if (!mounted) return;
     final l10n = AppLocalizations.of(context);
     final state = BookingOfferEvents.readState(offer);
@@ -791,6 +957,140 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     }
   }
 
+  Future<bool> _confirmAndCancelSpaceBooking(AppEvent event) async {
+    if (!mounted) return false;
+    final l10n = AppLocalizations.of(context);
+    final confirmed = await showAlmanacConfirm(
+      context: context,
+      title: l10n.cancelBooking,
+      message: l10n.cancelBookingConfirm,
+      confirmLabel: l10n.cancelBooking,
+      cancelLabel: l10n.cancel,
+      destructive: true,
+    );
+    if (!mounted || confirmed != true) return false;
+    return _cancelSpaceBookingEvent(event);
+  }
+
+  Future<bool> _cancelSpaceBookingEvent(AppEvent event) async {
+    final requestId = AppEvent.bookingRequestId(event.id);
+    if (requestId == null) return false;
+    return _cancelSpaceBooking(
+      spaceId: event.contextProfileId ?? ref.read(activeProfileIdProvider),
+      requestId: requestId,
+    );
+  }
+
+  AppEvent _eventWithOwnerBookingAnswers(AppEvent event, ProfileAccess access) {
+    if (!access.canCreateBookingSlots) return event;
+    if (event.entrySource != CalendarEntrySource.booking) return event;
+    if ((event.notes ?? '').trim().isNotEmpty) return event;
+    final requestId = AppEvent.bookingRequestId(event.id);
+    if (requestId == null) return event;
+    final spaceId = event.contextProfileId?.isNotEmpty == true
+        ? event.contextProfileId!
+        : ref.read(activeProfileIdProvider);
+    final requests =
+        ref.read(spaceRequestsProvider(spaceId)).valueOrNull ?? const [];
+    SpaceBookingRequest? request;
+    for (final item in requests) {
+      if (item.id == requestId) {
+        request = item;
+        break;
+      }
+    }
+    if (request == null) return event;
+    final services =
+        ref.read(spaceServicesProvider(spaceId)).valueOrNull ?? const [];
+    final schema =
+        SpaceSlotProjection.byId(services, request.serviceId)?.formFields ??
+        const <SessionFormField>[];
+    final text = _bookingAnswersText(request, schema);
+    if (text.isEmpty) return event;
+    return event.copyWith(notes: text);
+  }
+
+  String _bookingAnswersText(
+    SpaceBookingRequest request,
+    List<SessionFormField> schema,
+  ) {
+    final lines = <String>[];
+    if (schema.isNotEmpty) {
+      for (final field in schema) {
+        final value = request.fields[field.id]?.trim() ?? '';
+        if (value.isEmpty) continue;
+        lines.add('${field.label}: $value');
+      }
+    }
+    if (lines.isEmpty) {
+      for (final entry in request.fields.entries) {
+        final value = entry.value.trim();
+        if (value.isEmpty) continue;
+        lines.add('${entry.key}: $value');
+      }
+    }
+    return lines.join('\n');
+  }
+
+  AppEvent _eventFromBookingRequest(SpaceBookingRequest request) {
+    String hhmm(DateTime value) {
+      final local = value.toLocal();
+      return '${local.hour.toString().padLeft(2, '0')}:'
+          '${local.minute.toString().padLeft(2, '0')}';
+    }
+
+    final unknown = AppLocalizations.of(context).inboxUnknownAuthor;
+    final services =
+        ref.read(spaceServicesProvider(request.spaceId)).valueOrNull ??
+        const [];
+    final schema =
+        SpaceSlotProjection.byId(services, request.serviceId)?.formFields ??
+        const <SessionFormField>[];
+    final answers = _bookingAnswersText(request, schema);
+    return AppEvent(
+      id: AppEvent.bookingEventId(request.id),
+      dateTimeRange: DateTimeRange(start: request.start, end: request.end),
+      title: memberDisplayName(request.fields, fallback: unknown),
+      startTime: hhmm(request.start),
+      endTime: hhmm(request.end),
+      color: const Color(0xFF5A6B73),
+      notes: answers.isEmpty ? null : answers,
+      contextProfileId: request.spaceId,
+      explicitEntrySource: CalendarEntrySource.booking,
+      authorId: request.memberId,
+      authorDisplayName: memberDisplayName(request.fields, fallback: unknown),
+    );
+  }
+
+  Future<bool> _cancelSpaceBooking({
+    required String spaceId,
+    required String requestId,
+  }) async {
+    final l10n = AppLocalizations.of(context);
+    try {
+      await ref
+          .read(spaceCloudProvider)
+          .cancelBooking(spaceId: spaceId, requestId: requestId);
+      ref
+          .read(eventRepositoryProvider)
+          .deleteEvent(
+            profileId: spaceId,
+            eventId: AppEvent.bookingEventId(requestId),
+          );
+      ref.invalidate(spaceRequestsProvider(spaceId));
+      if (mounted) {
+        _refreshEvents();
+        AlmanacFeedback.showSuccess(context, l10n.bookingCancelled);
+      }
+      return true;
+    } catch (_) {
+      if (mounted) {
+        AlmanacFeedback.showError(context, l10n.eventDeleteError);
+      }
+      return false;
+    }
+  }
+
   List<AppEvent> _ydbOffersOnDate(DateTime date) {
     return ref
         .read(calendarEventsProvider)
@@ -807,6 +1107,37 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     final l10n = AppLocalizations.of(context);
     final selectedDate =
         forDate ?? ref.read(calendarNavigationProvider).selectedDate;
+    final visible = ref.read(calendarEventsProvider).events;
+    final cloudSlots = SpaceSlotProjection.cloudSlotsOnDate(
+      events: visible,
+      day: selectedDate,
+    );
+    if (cloudSlots.isNotEmpty) {
+      AppEvent? slot = cloudSlots.length == 1 ? cloudSlots.first : null;
+      slot ??= await showAlmanacSheet<AppEvent>(
+        context: context,
+        placement: AlmanacSheetPlacement.bottom,
+        title: l10n.pickBookingSession,
+        size: AlmanacPanelSize.hug,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final item in cloudSlots)
+              ListTile(
+                leading: const Icon(Icons.schedule_outlined),
+                title: Text(item.title),
+                subtitle: Text(BookingOfferEvents.timeLabel(item)),
+                onTap: () => Navigator.pop(context, item),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || slot == null) return;
+      await _bookSpaceGridSlot(slot);
+      return;
+    }
+
     final offers = _ydbOffersOnDate(selectedDate);
     if (offers.isNotEmpty) {
       AppEvent? offer = offers.length == 1 ? offers.first : null;
@@ -834,45 +1165,12 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
       return;
     }
 
-    List<PlatformSession> sessions;
-    try {
-      sessions = await ref.read(openBookingSessionsProvider.future);
-    } catch (_) {
-      if (mounted) {
-        AlmanacFeedback.showError(context, l10n.bookingNoSessionsYet);
-      }
-      return;
-    }
     if (!mounted) return;
-    if (sessions.isEmpty) {
-      AlmanacFeedback.showError(context, l10n.bookingNoSessionsYet);
-      return;
-    }
-
-    PlatformSession? session = sessions.length == 1 ? sessions.first : null;
-    session ??= await showAlmanacSheet<PlatformSession>(
-      context: context,
-      placement: AlmanacSheetPlacement.bottom,
-      title: l10n.pickBookingSession,
-      size: AlmanacPanelSize.hug,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final item in sessions)
-            ListTile(
-              leading: const Icon(Icons.schedule_outlined),
-              title: Text(item.title),
-              onTap: () => Navigator.pop(context, item),
-            ),
-        ],
-      ),
+    final hasCloudSlots = visible.any(SpaceSlotProjection.isCloudSlot);
+    AlmanacFeedback.showError(
+      context,
+      hasCloudSlots ? l10n.bookingMemberCreateHint : l10n.bookingNoSessionsYet,
     );
-    if (!mounted || session == null) return;
-    final slotId = forDate == null
-        ? null
-        : _firstFreeSlotOnDate(session, forDate);
-    _openBookingSession(session.token, slotId: slotId);
   }
 
   Future<void> _createEvent([
@@ -891,10 +1189,48 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
       if (mounted) {
         AlmanacFeedback.showError(
           context,
-          AppLocalizations.of(context).bookingMemberCreateHint,
+          access.isSharedViewOnly
+              ? AppLocalizations.of(context).calendarViewOnlyHint
+              : AppLocalizations.of(context).bookingMemberCreateHint,
         );
       }
       return;
+    }
+    final timedSlot = startTime != null;
+    final extras =
+        access.canManageSchedules ||
+        access.canMutateLocalCalendarData ||
+        access.canCreateBookingSlots ||
+        (access.isOwner && access.isCollaborative);
+    if (!timedSlot && extras) {
+      final action = await CreateHubSheet.show(
+        context: context,
+        access: access,
+      );
+      if (!mounted || action == null) return;
+      switch (action) {
+        case CreateHubAction.event:
+        case CreateHubAction.note:
+        case CreateHubAction.checklist:
+          await _createEntryForDate(
+            selectedDate,
+            kind: CreateHubSheet.entryKindOf(action)!,
+            initialStartTime: startTime,
+            initialEndTime: endTime,
+          );
+          return;
+        case CreateHubAction.schedule:
+          requestPlanningWorkspace(ref, PlanningSegment.schedule);
+          return;
+        case CreateHubAction.savings:
+          requestPlanningWorkspace(ref, PlanningSegment.savings);
+          return;
+        case CreateHubAction.bookingSession:
+          requestBookingSetupWorkspace(ref);
+          return;
+        case CreateHubAction.collaborativeSession:
+          return;
+      }
     }
     await _createEntryForDate(
       selectedDate,
@@ -912,43 +1248,132 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     bool initialUndated = false,
     AppEvent? duplicateFrom,
   }) async {
-    final l10n = AppLocalizations.of(context);
-
-    await CreateEventDialog.show(
-      context: context,
-      date: date,
-      existingEvents: _eventService().conflictMasters(),
-      initialKind: kind,
-      initialStartTime: initialStartTime,
-      initialEndTime: initialEndTime,
-      initialUndated: initialUndated,
-      duplicateFrom: duplicateFrom,
-      onPersist: (event) async {
-        try {
-          final String profileId =
-              event.contextProfileId ?? ref.read(activeProfileIdProvider);
-          ref
-              .read(contextProfilesProvider.notifier)
-              .ensureProfileVisible(profileId);
-          _eventService().createPersonalEvent(
-            event,
-            ProfileScopedEventRepository(
-              ref.read(eventRepositoryProvider),
-              profileId,
-            ),
-          );
-          if (mounted) {
-            setState(() => _weekSelectedSlot = null);
-            _refreshEvents();
-          }
-        } catch (error) {
-          if (mounted) {
-            AlmanacFeedback.showError(context, l10n.eventCreateFailed(error));
-          }
-          rethrow;
-        }
-      },
+    (this as _CalendarScreenState)._showCreateEventPage(
+      _CreateEventPageArgs(
+        date: date,
+        existingEvents: _eventService().conflictMasters(),
+        kind: duplicateFrom?.kind ?? kind,
+        initialStartTime: initialStartTime,
+        initialEndTime: initialEndTime,
+        initialUndated: initialUndated,
+        duplicateFrom: duplicateFrom,
+      ),
     );
+  }
+
+  Future<void> _pushCreatedSpaceEvent(AppEvent event, String profileId) async {
+    final profiles = ref.read(contextProfilesProvider).profiles;
+    ContextProfile? profile;
+    for (final item in profiles) {
+      if (item.id == profileId) profile = item;
+    }
+    profile ??= ref.read(contextProfilesProvider).active;
+    try {
+      await SpaceSyncService(
+        cloud: ref.read(spaceCloudProvider),
+        events: ref.read(eventRepositoryProvider),
+        store: ref.read(localDataStoreProvider),
+      ).pushEvent(
+        profile: profile,
+        event: event,
+        onQuota: () {
+          ref.read(spaceQuotaNoticeProvider.notifier).state = true;
+          if (mounted) {
+            AlmanacFeedback.showError(
+              context,
+              AppLocalizations.of(context).spaceCloudFull,
+            );
+          }
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _persistCreatedEvent(AppEvent event) async {
+    final l10n = AppLocalizations.of(context);
+    try {
+      final String profileId =
+          event.contextProfileId ?? ref.read(activeProfileIdProvider);
+      ref
+          .read(contextProfilesProvider.notifier)
+          .ensureProfileVisible(profileId);
+      final cloud = ref.read(spaceCloudProvider);
+      final cloudUid = cloud.currentUserId;
+      var members =
+          ref.read(spaceMembersProvider(profileId)).valueOrNull ??
+          const <SpaceMember>[];
+      if (members.isEmpty && cloudUid != null && cloudUid.isNotEmpty) {
+        try {
+          members = await cloud.members(profileId);
+        } catch (_) {}
+      }
+      final stamped = stampSpaceAuthor(
+        event: event,
+        uid: cloudUid,
+        members: members,
+      );
+      _eventService().createPersonalEvent(
+        stamped,
+        ProfileScopedEventRepository(
+          ref.read(eventRepositoryProvider),
+          profileId,
+        ),
+      );
+      await _pushCreatedSpaceEvent(stamped, profileId);
+      if (mounted) {
+        setState(() => _weekSelectedSlot = null);
+        _refreshEvents();
+      }
+    } catch (error) {
+      if (mounted) {
+        AlmanacFeedback.showError(context, l10n.eventCreateFailed(error));
+      }
+      rethrow;
+    }
+  }
+
+  Widget _withWeekSlotShortcuts({required Widget child}) {
+    final slot = _weekSelectedSlot;
+    return CallbackShortcuts(
+      bindings: {
+        if (slot != null) ...{
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            setState(() => _weekSelectedSlot = null);
+          },
+          const SingleActivator(LogicalKeyboardKey.enter): () {
+            unawaited(_createEvent(slot.date, slot.startTime, slot.endTime));
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+            _nudgeWeekSlot(minutes: -kWeekTimeSnapMinutes);
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+            _nudgeWeekSlot(minutes: kWeekTimeSnapMinutes);
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
+            _nudgeWeekSlot(days: -1);
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () {
+            _nudgeWeekSlot(days: 1);
+          },
+        },
+      },
+      child: Focus(
+        autofocus: slot != null,
+        canRequestFocus: slot != null,
+        child: child,
+      ),
+    );
+  }
+
+  void _nudgeWeekSlot({int minutes = 0, int days = 0}) {
+    final slot = _weekSelectedSlot;
+    if (slot == null) return;
+    setState(() {
+      _weekSelectedSlot = slot.movedTo(
+        date: slot.date.add(Duration(days: days)),
+        startMinutes: slot.startMinutes + minutes,
+      );
+    });
   }
 
   String? _createBarLabel(
@@ -957,6 +1382,9 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
     CalendarMode mode,
     ProfileAccess access,
   ) {
+    if (access.isSharedViewOnly) {
+      return l10n.calendarViewOnlyBar;
+    }
     if (access.canBookOnly) {
       return l10n.bookAppointmentAction;
     }

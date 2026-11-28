@@ -66,10 +66,14 @@ void main() {
     expect(weekEventShowsLock(event, lockedByOther: false, armed: true), isFalse);
   });
 
-  test('schedule shift is unlockable, guest is forever locked', () {
+  test('schedule shift cannot move on the week grid, guest is forever locked', () {
     final shift = _event(
       id: 'schedule-abc-${DateTime(2026, 9, 8).millisecondsSinceEpoch}',
       source: CalendarEntrySource.scheduleGenerated,
+    );
+    final overrideShift = _event(
+      id: 'schedule-override-1',
+      source: CalendarEntrySource.scheduleOverride,
     );
     final guest = _event(
       id: 'guest-1',
@@ -80,12 +84,16 @@ void main() {
       source: CalendarEntrySource.bookingSlot,
     );
 
-    expect(shift.capabilities.canUnlockForWeekMove, isTrue);
+    expect(shift.capabilities.canUnlockForWeekMove, isFalse);
+    expect(shift.capabilities.canMoveOnWeekGrid, isFalse);
+    expect(overrideShift.capabilities.canMoveOnWeekGrid, isFalse);
+    expect(weekEventMayDrop(shift), isFalse);
     expect(guest.capabilities.canUnlockForWeekMove, isFalse);
     expect(guest.capabilities.canMoveOnWeekGrid, isFalse);
     expect(slot.capabilities.canMoveOnWeekGrid, isFalse);
+    expect(weekDragIsForeverLocked(shift, lockedByOther: false), isTrue);
     expect(weekDragIsForeverLocked(guest, lockedByOther: false), isTrue);
-    expect(weekDragCanUnlock(shift, lockedByOther: true), isFalse);
+    expect(weekDragCanUnlock(shift, lockedByOther: false), isFalse);
   });
 
   test('booking is unlockable on the week grid', () {

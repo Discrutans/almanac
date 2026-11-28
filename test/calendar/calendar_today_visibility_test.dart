@@ -96,5 +96,38 @@ void main() {
         isTrue,
       );
     });
+
+    test('week mode uses camera showToday over selectedDate', () {
+      final nav = CalendarNavigationState(
+        mode: CalendarMode.week,
+        focusedMonth: DateTime(2026, 7, 1),
+        selectedDate: DateTime(2026, 7, 22),
+      );
+
+      expect(
+        shouldShowCalendarTodayButton(
+          mode: CalendarMode.week,
+          nav: nav,
+          today: today,
+          viewState: CalendarToolbarViewState(
+            showToday: true,
+            weekViewportStart: DateTime(2026, 7, 13),
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        shouldShowCalendarTodayButton(
+          mode: CalendarMode.week,
+          nav: nav,
+          today: today,
+          viewState: CalendarToolbarViewState(
+            showToday: false,
+            weekViewportStart: DateTime(2026, 7, 20),
+          ),
+        ),
+        isFalse,
+      );
+    });
   });
 }

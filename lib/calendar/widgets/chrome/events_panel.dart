@@ -4,7 +4,6 @@ import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/almanac_tokens.dart';
 import '../../../core/ui/almanac_card.dart';
 import '../../../core/ui/almanac_empty_state.dart';
-import '../../../core/ui/almanac_feedback.dart';
 import '../../../core/ui/almanac_scroll.dart';
 import '../schedule_quick_actions_bar.dart';
 import '../event_list_item.dart';
@@ -19,19 +18,19 @@ class EventsPanel extends StatelessWidget {
     this.onViewEvent,
     required this.onDeleteEvent,
     required this.onCreateEvent,
-    required this.onEventUpdated,
+    this.onEventUpdated,
     this.onShiftQuickAction,
     required this.activeProfileId,
     this.profileNamesById = const {},
     this.colorFilterActive = false,
     this.showDateHeader = true,
-    this.showSwipeHint = false,
-    this.onSwipeHintDismissed,
     this.onRefresh,
     this.shrinkWrap = false,
-    this.showCreateAction = true,
+    this.showCreateAction = false,
+    this.showListCaptions = true,
     this.createActionLabel,
     this.enableSwipe = true,
+    this.framed = true,
   });
 
   final DateTime date;
@@ -40,19 +39,19 @@ class EventsPanel extends StatelessWidget {
   final ValueChanged<AppEvent>? onViewEvent;
   final EventDeleteCallback onDeleteEvent;
   final VoidCallback onCreateEvent;
-  final ValueChanged<AppEvent> onEventUpdated;
+  final ValueChanged<AppEvent>? onEventUpdated;
   final ShiftQuickActionCallback? onShiftQuickAction;
   final String activeProfileId;
   final Map<String, String> profileNamesById;
   final bool colorFilterActive;
   final bool showDateHeader;
-  final bool showSwipeHint;
-  final VoidCallback? onSwipeHintDismissed;
   final Future<void> Function()? onRefresh;
   final bool shrinkWrap;
   final bool showCreateAction;
+  final bool showListCaptions;
   final String? createActionLabel;
   final bool enableSwipe;
+  final bool framed;
 
   @override
   Widget build(BuildContext context) {
@@ -61,56 +60,39 @@ class EventsPanel extends StatelessWidget {
       MediaQuery.sizeOf(context).width,
     );
 
-    return AlmanacCard(
-      child: Column(
-        mainAxisSize: shrinkWrap ? MainAxisSize.min : MainAxisSize.max,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (showDateHeader) ...[
-            Text(
-              l10n.fullDate(date),
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: AlmanacSpacing.xs),
-          ],
-          if (showSwipeHint && events.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: AlmanacSpacing.xs),
-              child: AlmanacHintBanner(
-                icon: Icons.swipe_rounded,
-                message: l10n.swipeActionsHint,
-                dismissLabel: l10n.hintDismiss,
-                onDismiss: onSwipeHintDismissed ?? () {},
-              ),
-            ),
-          if (shrinkWrap)
-            ..._buildListContent(
+    final body = Column(
+      mainAxisSize: shrinkWrap ? MainAxisSize.min : MainAxisSize.max,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showDateHeader) ...[
+          Text(
+            l10n.fullDate(date),
+            style: Theme.of(
               context,
-              l10n: l10n,
-              compactActions: compactActions,
-            )
-          else
-            Expanded(
-              child: events.isEmpty
-                  ? _emptyState(l10n)
-                  : RefreshIndicator(
-                      onRefresh: onRefresh ?? () async {},
-                      child: CustomScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        cacheExtent: AlmanacScroll.listCacheExtent,
-                        slivers: _eventSlivers(
-                          context,
-                          l10n: l10n,
-                          compactActions: compactActions,
-                        ),
-                      ),
-                    ),
-            ),
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: AlmanacSpacing.xs),
         ],
-      ),
+        if (shrinkWrap)
+          ..._buildListContent(
+            context,
+            l10n: l10n,
+            compactActions: compactActions,
+          )
+        else
+          Expanded(
+            child: events.isEmpty
+                ? _emptyState(l10n)
+                : _eventScroller(
+                    context,
+                    l10n: l10n,
+                    compactActions: compactActions,
+                  ),
+          ),
+      ],
     );
+    if (!framed) return body;
+    return AlmanacCard(child: body);
   }
 
   List<Widget> _buildListContent(
@@ -122,7 +104,7 @@ class EventsPanel extends StatelessWidget {
       return [_emptyState(l10n)];
     }
     return [
-      if (compactActions)
+      if (showListCaptions && compactActions)
         Padding(
           padding: const EdgeInsets.only(bottom: AlmanacSpacing.xxs),
           child: Text(
@@ -132,16 +114,36 @@ class EventsPanel extends StatelessWidget {
             ),
           ),
         ),
-      Text(
-        l10n.eventsForSelectedDate,
-        style: Theme.of(context).textTheme.bodyMedium,
-      ),
-      const SizedBox(height: AlmanacSpacing.xs),
+      if (showListCaptions) ...[
+        Text(
+          l10n.eventsForSelectedDate,
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+        const SizedBox(height: AlmanacSpacing.xs),
+      ],
       for (var i = 0; i < events.length; i++) ...[
         if (i > 0) const SizedBox(height: AlmanacSpacing.xs),
         _eventTile(context, events[i], compactActions: compactActions),
       ],
     ];
+  }
+
+  Widget _eventScroller(
+    BuildContext context, {
+    required AppLocalizations l10n,
+    required bool compactActions,
+  }) {
+    final scroller = CustomScrollView(
+      physics: AlmanacScroll.sheetPhysics(context),
+      cacheExtent: AlmanacScroll.listCacheExtent,
+      slivers: _eventSlivers(
+        context,
+        l10n: l10n,
+        compactActions: compactActions,
+      ),
+    );
+    if (onRefresh == null) return scroller;
+    return RefreshIndicator(onRefresh: onRefresh!, child: scroller);
   }
 
   List<Widget> _eventSlivers(
@@ -150,7 +152,7 @@ class EventsPanel extends StatelessWidget {
     required bool compactActions,
   }) {
     return [
-      if (compactActions)
+      if (showListCaptions && compactActions)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(bottom: AlmanacSpacing.xxs),
@@ -162,13 +164,15 @@ class EventsPanel extends StatelessWidget {
             ),
           ),
         ),
-      SliverToBoxAdapter(
-        child: Text(
-          l10n.eventsForSelectedDate,
-          style: Theme.of(context).textTheme.bodyMedium,
+      if (showListCaptions) ...[
+        SliverToBoxAdapter(
+          child: Text(
+            l10n.eventsForSelectedDate,
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
         ),
-      ),
-      const SliverToBoxAdapter(child: SizedBox(height: AlmanacSpacing.xs)),
+        const SliverToBoxAdapter(child: SizedBox(height: AlmanacSpacing.xs)),
+      ],
       SliverList.separated(
         itemCount: events.length,
         separatorBuilder: (_, _) => const SizedBox(height: AlmanacSpacing.xs),

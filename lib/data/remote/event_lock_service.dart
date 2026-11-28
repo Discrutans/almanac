@@ -1,15 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
 
-import 'package:http/http.dart' as http;
-
-import '../../core/config/app_config.dart';
-import '../../core/network/almanac_http.dart';
-import '../../platform/platform_config_repository.dart';
-import '../../platform/platform_types.dart';
-import '../../platform/server_url.dart';
-import '../../platform/ydb/ydb_snapshot_client.dart';
-import '../local/local_data_store.dart';
+import '../../calendar/calendar_types.dart';
+import '../../cloud/space_cloud.dart';
+import '../../cloud/space_sync_pending.dart';
+import '../../data/profiles/profile_kind.dart';
 import 'event_lock.dart';
 
 export 'event_lock.dart';
@@ -27,269 +21,206 @@ class EventLockResult {
   final RemoteEventLock? holder;
 }
 
-/// Short-lived exclusive lock for one event in a collaborative profile.
+/// Лок события в общем календаре. Без облака — skip, как раньше.
 final class EventLockService {
   EventLockService({
-    required AppConfig config,
-    required LocalDataStore store,
-    required PlatformConfigRepository platformConfigRepository,
-    http.Client? httpClient,
-    Duration heartbeatInterval = const Duration(seconds: 30),
-  }) : _config = config,
-       _store = store,
-       _platformConfigRepository = platformConfigRepository,
-       _http = almanacHttpClient(inner: httpClient),
-       _heartbeatInterval = heartbeatInterval;
+    this.cloud,
+    this.deviceId,
+    this.remoteReady,
+    this.findEvent,
+    this.profileKind,
+    this.lockSpaceIds,
+    this.onOtherLocksChanged,
+    this.now,
+    this.heartbeat = eventLockHeartbeat,
+  });
 
-  static const ttlSeconds = 90;
+  final SpaceCloud? cloud;
+  final String Function()? deviceId;
+  final bool Function()? remoteReady;
+  final AppEvent? Function(String eventId)? findEvent;
+  final ProfileKind Function(String profileId)? profileKind;
+  final Iterable<String> Function()? lockSpaceIds;
+  final void Function()? onOtherLocksChanged;
+  final DateTime Function()? now;
+  final Duration heartbeat;
 
-  final AppConfig _config;
-  final LocalDataStore _store;
-  final PlatformConfigRepository _platformConfigRepository;
-  final http.Client _http;
-  final Duration _heartbeatInterval;
-
+  final _held = <String, String>{};
+  List<RemoteEventLock> _cached = const [];
   Timer? _heartbeat;
-  String? _heldEventId;
-  List<RemoteEventLock> _cachedActive = const [];
+  var _disposed = false;
 
-  List<RemoteEventLock> get cachedActive => _cachedActive;
+  List<RemoteEventLock> get cachedActive => List.unmodifiable(_cached);
 
-  PlatformConfig _connection() {
-    final profileId = _store.profileRepository.getActive().id;
-    return _platformConfigRepository.getOrCreateConfig(profileId: profileId);
+  String _device() => deviceId?.call() ?? '';
+
+  DateTime _clock() => (now?.call() ?? DateTime.now()).toUtc();
+
+  bool _ready() => remoteReady?.call() ?? false;
+
+  Set<String> _otherIds() {
+    final mine = _device();
+    final clock = _clock();
+    return {
+      for (final lock in _cached)
+        if (lock.isHeldByOther(mine, clock)) lock.eventId,
+    };
   }
 
-  String get _baseUrl {
-    final fromProfile = normalizeServerUrl(_connection().serverBaseUrl);
-    if (fromProfile.isNotEmpty) return fromProfile;
-    return normalizeServerUrl(_config.serverUrl);
-  }
-
-  bool get _useYdb => _store.ydbConnectionStore.isConfigured;
-
-  String deviceId([PlatformConfig? connection]) {
-    final config = connection ?? _connection();
-    if (config.deviceId.isNotEmpty) return config.deviceId;
-    return config.apiKey;
-  }
-
-  String get _apiKey {
-    final ydb = _store.ydbConnectionStore.active;
-    if (ydb != null && ydb.workspaceApiKey.trim().isNotEmpty) {
-      return ydb.workspaceApiKey.trim();
-    }
-    return _connection().apiKey;
-  }
-
-  Map<String, String> _headers(String apiKey) {
-    return {'Content-Type': 'application/json', 'X-Api-Key': apiKey};
-  }
-
-  Uri _lockUri(String eventId, {Map<String, String>? query}) {
-    final uri = Uri.parse(
-      '$_baseUrl/v1/calendar/locks/${Uri.encodeComponent(eventId)}',
-    );
-    if (query == null || query.isEmpty) return uri;
-    return uri.replace(queryParameters: query);
+  void _publishIfOtherChanged(Set<String> before) {
+    final after = _otherIds();
+    if (before.length == after.length && before.containsAll(after)) return;
+    onOtherLocksChanged?.call();
   }
 
   bool isLockedByOther(String eventId) {
-    final mine = deviceId();
-    for (final lock in _cachedActive) {
-      if (lock.eventId == eventId && lock.isHeldByOther(mine)) return true;
+    final mine = _device();
+    final clock = _clock();
+    for (final lock in _cached) {
+      if (lock.eventId != eventId) continue;
+      return lock.isHeldByOther(mine, clock);
     }
     return false;
   }
 
-  /// Take the lock for [eventId]. Returns [EventLockResult.acquired] false on conflict.
   Future<EventLockResult> acquire(String eventId) async {
-    if (_heldEventId != null && _heldEventId != eventId) {
-      await release(_heldEventId);
-    }
-    if (!_useYdb && _baseUrl.isEmpty) {
+    if (_disposed) {
       return const EventLockResult(acquired: true, skipped: true);
     }
-    final connection = _connection();
-    if (_apiKey.isEmpty) {
+    if (!_ready() || cloud == null || _device().isEmpty) {
+      return const EventLockResult(acquired: true, skipped: true);
+    }
+    final event = findEvent?.call(eventId);
+    if (event == null) {
+      return const EventLockResult(acquired: true, skipped: true);
+    }
+    final spaceId = event.contextProfileId ?? '';
+    if (spaceId.isEmpty) {
+      return const EventLockResult(acquired: true, skipped: true);
+    }
+    final kind = profileKind?.call(spaceId) ?? ProfileKind.personal;
+    if (!shouldLockSpaceEvent(profileKind: kind, event: event)) {
       return const EventLockResult(acquired: true, skipped: true);
     }
     try {
-      final acquired = _useYdb
-          ? await _acquireYdb(eventId)
-          : await _acquireHttp(eventId, connection);
-      if (!acquired) {
-        _stopHeartbeat();
-        _heldEventId = null;
+      final lock = await cloud!.acquireEventLock(
+        spaceId: spaceId,
+        eventId: eventId,
+        deviceId: _device(),
+      );
+      if (lock == null) {
         await refreshActive();
         RemoteEventLock? holder;
-        for (final lock in _cachedActive) {
-          if (lock.eventId == eventId) holder = lock;
+        for (final item in _cached) {
+          if (item.eventId == eventId) holder = item;
         }
         return EventLockResult(acquired: false, holder: holder);
       }
-      _heldEventId = eventId;
-      _startHeartbeat();
-      await refreshActive();
-      return const EventLockResult(acquired: true);
+      _held[eventId] = spaceId;
+      _upsertCache(lock);
+      _ensureHeartbeat();
+      return EventLockResult(acquired: true, holder: lock);
     } catch (_) {
-      _stopHeartbeat();
-      _heldEventId = null;
-      return const EventLockResult(acquired: false);
+      return const EventLockResult(acquired: true, skipped: true);
     }
   }
 
   Future<void> release([String? eventId]) async {
-    final id = eventId ?? _heldEventId;
-    _stopHeartbeat();
-    if (_heldEventId == id) {
-      _heldEventId = null;
-    }
-    if (id == null) return;
-    if (_apiKey.isEmpty) return;
-    try {
-      if (_useYdb) {
-        final ydb = _store.ydbConnectionStore.active;
-        if (ydb == null) return;
-        final client = await openYdbSnapshotClient(ydb);
-        await client.releaseLock(
-          apiKey: _apiKey,
+    if (_disposed) return;
+    final ids = eventId == null ? _held.keys.toList() : [eventId];
+    for (final id in ids) {
+      final spaceId = _held.remove(id);
+      if (spaceId == null || cloud == null) continue;
+      try {
+        await cloud!.releaseEventLock(
+          spaceId: spaceId,
           eventId: id,
-          deviceId: deviceId(),
+          deviceId: _device(),
         );
-      } else {
-        final base = _baseUrl;
-        if (base.isEmpty) return;
-        await _http.delete(
-          _lockUri(id, query: {'device_id': deviceId()}),
-          headers: _headers(_apiKey),
-        );
-      }
-    } catch (_) {
-      // Best-effort: TTL will expire the lock if the request never arrives.
+      } catch (_) {}
+      _expireCache(id);
     }
-    await refreshActive();
+    if (_held.isEmpty) {
+      _heartbeat?.cancel();
+      _heartbeat = null;
+    }
   }
 
   Future<List<RemoteEventLock>> refreshActive() async {
+    if (_disposed || !_ready() || cloud == null) {
+      _cached = const [];
+      return _cached;
+    }
+    final before = _otherIds();
+    final ids = lockSpaceIds?.call() ?? const <String>[];
+    final next = <RemoteEventLock>[];
     try {
-      if (_useYdb) {
-        final ydb = _store.ydbConnectionStore.active;
-        if (ydb == null) {
-          _cachedActive = const [];
-          return _cachedActive;
-        }
-        final client = await openYdbSnapshotClient(ydb);
-        _cachedActive = await client.listLocks(apiKey: _apiKey);
-        return _cachedActive;
+      for (final spaceId in ids) {
+        if (spaceId.isEmpty) continue;
+        next.addAll(await cloud!.listEventLocks(spaceId));
       }
-      final base = _baseUrl;
-      if (base.isEmpty || _apiKey.isEmpty) {
-        _cachedActive = const [];
-        return _cachedActive;
-      }
-      final response = await _http.get(
-        Uri.parse('$base/v1/calendar/locks'),
-        headers: _headers(_apiKey),
-      );
-      if (response.statusCode >= 400) {
-        _cachedActive = const [];
-        return _cachedActive;
-      }
-      final decoded = jsonDecode(response.body);
-      final items = decoded is Map ? decoded['locks'] : decoded;
-      if (items is! List) {
-        _cachedActive = const [];
-        return _cachedActive;
-      }
-      _cachedActive = [
-        for (final item in items)
-          if (item is Map)
-            RemoteEventLock.fromJson(Map<String, dynamic>.from(item)),
-      ];
-      return _cachedActive;
+      _cached = next;
     } catch (_) {
-      return _cachedActive;
+      return _cached;
     }
+    _publishIfOtherChanged(before);
+    return _cached;
   }
 
-  Future<bool> _acquireYdb(String eventId) async {
-    final ydb = _store.ydbConnectionStore.active;
-    if (ydb == null) return false;
-    final client = await openYdbSnapshotClient(ydb);
-    return client.acquireLock(
-      apiKey: _apiKey,
-      eventId: eventId,
-      deviceId: deviceId(),
-      ttlSeconds: ttlSeconds,
-    );
-  }
-
-  Future<bool> _acquireHttp(String eventId, PlatformConfig connection) async {
-    final response = await _http.post(
-      Uri.parse('$_baseUrl/v1/calendar/locks'),
-      headers: _headers(connection.apiKey),
-      body: jsonEncode({
-        'event_id': eventId,
-        'device_id': deviceId(connection),
-        'ttl_seconds': ttlSeconds,
-      }),
-    );
-    if (response.statusCode == 409 || response.statusCode >= 400) {
-      return false;
-    }
-    return true;
-  }
-
-  void _startHeartbeat() {
+  void dispose() {
+    _disposed = true;
     _heartbeat?.cancel();
-    _heartbeat = Timer.periodic(_heartbeatInterval, (_) {
-      unawaited(_heartbeatOnce());
+    _heartbeat = null;
+    _held.clear();
+  }
+
+  void _upsertCache(RemoteEventLock lock) {
+    final next = [for (final item in _cached) if (item.eventId != lock.eventId) item, lock];
+    _cached = next;
+  }
+
+  void _expireCache(String eventId) {
+    _cached = [
+      for (final item in _cached)
+        if (item.eventId == eventId)
+          RemoteEventLock(
+            eventId: item.eventId,
+            deviceId: item.deviceId,
+            uid: item.uid,
+            expiresAt: eventLockReleasedAt(),
+          )
+        else
+          item,
+    ];
+  }
+
+  void _ensureHeartbeat() {
+    _heartbeat ??= Timer.periodic(heartbeat, (_) {
+      unawaited(_heartbeatTick());
     });
   }
 
-  void _stopHeartbeat() {
-    _heartbeat?.cancel();
-    _heartbeat = null;
-  }
-
-  Future<void> _heartbeatOnce() async {
-    final eventId = _heldEventId;
-    if (eventId == null) return;
-    try {
-      var ok = false;
-      if (_useYdb) {
-        final ydb = _store.ydbConnectionStore.active;
-        if (ydb == null) return;
-        final client = await openYdbSnapshotClient(ydb);
-        ok = await client.heartbeatLock(
-          apiKey: _apiKey,
-          eventId: eventId,
-          deviceId: deviceId(),
-          ttlSeconds: ttlSeconds,
+  Future<void> _heartbeatTick() async {
+    if (_disposed || _held.isEmpty || cloud == null) return;
+    final before = _otherIds();
+    for (final entry in _held.entries.toList()) {
+      try {
+        final lock = await cloud!.acquireEventLock(
+          spaceId: entry.value,
+          eventId: entry.key,
+          deviceId: _device(),
         );
-      } else {
-        final base = _baseUrl;
-        if (base.isEmpty) return;
-        final connection = _connection();
-        final response = await _http.post(
-          Uri.parse(
-            '$_baseUrl/v1/calendar/locks/${Uri.encodeComponent(eventId)}/heartbeat',
-          ),
-          headers: _headers(connection.apiKey),
-          body: jsonEncode({
-            'device_id': deviceId(connection),
-            'ttl_seconds': ttlSeconds,
-          }),
-        );
-        ok = response.statusCode < 400;
-      }
-      if (!ok) {
-        _stopHeartbeat();
-        _heldEventId = null;
-      }
-    } catch (_) {
-      // Keep trying on the next tick while the editor is open.
+        if (lock == null) {
+          _held.remove(entry.key);
+        } else {
+          _upsertCache(lock);
+        }
+      } catch (_) {}
     }
+    if (_held.isEmpty) {
+      _heartbeat?.cancel();
+      _heartbeat = null;
+    }
+    _publishIfOtherChanged(before);
   }
 }

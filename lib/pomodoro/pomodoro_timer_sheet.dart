@@ -26,8 +26,7 @@ class PomodoroTimerSheet extends ConsumerStatefulWidget {
     return showAlmanacSheet<void>(
       context: context,
       title: event.title,
-      size: AlmanacPanelSize.hug,
-      compactWidth: true,
+      size: AlmanacPanelSize.cover,
       child: PomodoroTimerSheet(event: event, onEventUpdated: onEventUpdated),
     );
   }

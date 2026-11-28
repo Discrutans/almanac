@@ -114,6 +114,161 @@ void main() {
         isFalse,
       );
     });
+
+    test('migrates old hintSeen flags to onboardingSeen', () {
+      final restored = LocalDataSnapshot.fromJson({
+        'profiles': [
+          {'id': 'default', 'name': 'Personal'},
+        ],
+        'activeProfileId': 'default',
+        'visibleProfileIds': ['default'],
+        'eventsByProfile': const {},
+        'schedulesByProfile': const {},
+        'templatesByProfile': const {},
+        'requestsByProfile': const {},
+        'swipeActionsHintSeen': true,
+      });
+      expect(restored.onboardingSeen, isTrue);
+      expect(
+        LocalDataSnapshot.fromJson({
+          'profiles': [
+            {'id': 'default', 'name': 'Personal'},
+          ],
+          'activeProfileId': 'default',
+          'visibleProfileIds': ['default'],
+          'eventsByProfile': const {},
+          'schedulesByProfile': const {},
+          'templatesByProfile': const {},
+          'requestsByProfile': const {},
+        }).onboardingSeen,
+        isFalse,
+      );
+    });
+
+    test('roundtrips onboardingSeen', () {
+      final snapshot = LocalDataSnapshot(
+        profiles: const [ContextProfile(id: 'default', name: 'Personal')],
+        activeProfileId: 'default',
+        visibleProfileIds: {'default'},
+        eventsByProfile: const {},
+        schedulesByProfile: const {},
+        templatesByProfile: const {},
+        requestsByProfile: const {},
+        onboardingSeen: true,
+      );
+      final restored = LocalDataSnapshot.decode(
+        LocalDataSnapshot.encode(snapshot),
+      );
+      expect(restored.onboardingSeen, isTrue);
+    });
+
+    test('roundtrips weekVisibleDays', () {
+      final snapshot = LocalDataSnapshot(
+        profiles: const [ContextProfile(id: 'default', name: 'Personal')],
+        activeProfileId: 'default',
+        visibleProfileIds: {'default'},
+        eventsByProfile: const {},
+        schedulesByProfile: const {},
+        templatesByProfile: const {},
+        requestsByProfile: const {},
+        weekVisibleDays: 3,
+      );
+
+      final restored = LocalDataSnapshot.decode(
+        LocalDataSnapshot.encode(snapshot),
+      );
+      expect(restored.weekVisibleDays, 3);
+      expect(
+        LocalDataSnapshot.decode(
+          LocalDataSnapshot.encode(
+            LocalDataSnapshot(
+              profiles: const [ContextProfile(id: 'default', name: 'Personal')],
+              activeProfileId: 'default',
+              visibleProfileIds: {'default'},
+              eventsByProfile: const {},
+              schedulesByProfile: const {},
+              templatesByProfile: const {},
+              requestsByProfile: const {},
+            ),
+          ),
+        ).weekVisibleDays,
+        7,
+      );
+    });
+
+    test('roundtrips agendaBoard and event board fields', () {
+      final snapshot = LocalDataSnapshot(
+        profiles: const [ContextProfile(id: 'default', name: 'Personal')],
+        activeProfileId: 'default',
+        visibleProfileIds: {'default'},
+        eventsByProfile: {
+          'default': [
+            AppEvent(
+              id: 'board-1',
+              dateTimeRange: DateTimeRange(
+                start: DateTime(2026, 6, 1, 9),
+                end: DateTime(2026, 6, 1, 10),
+              ),
+              title: 'Card',
+              startTime: '09:00',
+              endTime: '10:00',
+              color: Colors.blue,
+              boardStatus: EventBoardStatus.doing,
+              boardSortIndex: 2,
+              interaction: EventInteraction.allowNone(),
+            ),
+          ],
+        },
+        schedulesByProfile: const {},
+        templatesByProfile: const {},
+        requestsByProfile: const {},
+        agendaBoard: true,
+        defaultReminderMinutes: 30,
+        defaultPomodoroWorkMinutes: 50,
+        defaultPomodoroBreakMinutes: 10,
+      );
+
+      final restored = LocalDataSnapshot.decode(
+        LocalDataSnapshot.encode(snapshot),
+      );
+      expect(restored.agendaBoard, isTrue);
+      expect(restored.defaultReminderMinutes, 30);
+      expect(restored.defaultPomodoroWorkMinutes, 50);
+      expect(restored.defaultPomodoroBreakMinutes, 10);
+      final event = restored.eventsByProfile['default']!.first;
+      expect(event.boardStatus, EventBoardStatus.doing);
+      expect(event.boardSortIndex, 2);
+    });
+
+    test('legacy events default to todo board status', () {
+      final restored = LocalDataSnapshot.fromJson({
+        'profiles': [
+          {'id': 'default', 'name': 'Personal'},
+        ],
+        'activeProfileId': 'default',
+        'visibleProfileIds': ['default'],
+        'eventsByProfile': {
+          'default': [
+            {
+              'id': 'legacy-1',
+              'start': DateTime(2026, 6, 1, 9).toIso8601String(),
+              'end': DateTime(2026, 6, 1, 10).toIso8601String(),
+              'title': 'Old',
+              'startTime': '09:00',
+              'endTime': '10:00',
+              'colorValue': 0xFF2196F3,
+            },
+          ],
+        },
+        'schedulesByProfile': const {},
+        'templatesByProfile': const {},
+        'requestsByProfile': const {},
+      });
+      expect(restored.agendaBoard, isFalse);
+      final event = restored.eventsByProfile['default']!.first;
+      expect(event.boardStatus, EventBoardStatus.todo);
+      expect(event.boardSortIndex, 0);
+    });
   });
 
   group('AppEvent schedule helpers', () {
@@ -342,6 +497,15 @@ void main() {
         store.bookingRepository.listTemplates(profileId: 'default'),
         isEmpty,
       );
+    });
+
+    test('setAgendaBoard updates preference', () async {
+      final store = await LocalDataStore.openInMemory(seedDemoData: false);
+      expect(store.agendaBoard, isFalse);
+      store.setAgendaBoard(true);
+      expect(store.agendaBoard, isTrue);
+      store.setAgendaBoard(false);
+      expect(store.agendaBoard, isFalse);
     });
   });
 }

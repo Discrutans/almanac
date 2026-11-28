@@ -8,6 +8,9 @@ import 'almanac_panel_layout.dart';
 abstract final class AlmanacSystemInsets {
   static double top(MediaQueryData mq) => mq.viewPadding.top;
 
+  /// Нижняя safe area без клавиатуры. Для внешней рамки панели.
+  static double navBottom(MediaQueryData mq) => mq.viewPadding.bottom;
+
   static double bottom(MediaQueryData mq) =>
       math.max(mq.viewPadding.bottom, mq.viewInsets.bottom);
 

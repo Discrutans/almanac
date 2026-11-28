@@ -6,6 +6,7 @@ mixin _CreateEventDialogActions on ConsumerState<CreateEventDialog> {
   final _startController = TextEditingController();
 
   final _endController = TextEditingController();
+  final _extraWindows = <ExtraTimeWindowControllers>[];
 
   final _notesController = TextEditingController();
 
@@ -29,9 +30,83 @@ mixin _CreateEventDialogActions on ConsumerState<CreateEventDialog> {
   bool _isSaving = false;
   var _allDay = false;
   var _isUndated = false;
+  var _showMoreOptions = false;
   late DateTime _startDate;
   late DateTime _endDate;
   String? _selectedProfileId;
+
+  void _applyDurationMinutes(int minutes) {
+    final parsed = parsePersonalEventTimes(
+      startRaw: _startController.text,
+      endRaw: _endController.text,
+    );
+    final start = parsed?.start ?? const TimeOfDay(hour: 8, minute: 0);
+    var endMinutes = start.hour * 60 + start.minute + minutes;
+    var endDate = _startDate;
+    if (endMinutes >= 24 * 60) {
+      endDate = _startDate.add(const Duration(days: 1));
+      endMinutes -= 24 * 60;
+    }
+    setState(() {
+      _allDay = false;
+      _endDate = endDate;
+      if (_startController.text.trim().isEmpty) {
+        _startController.text = formatAlmanacTime(start);
+      }
+      _endController.text = formatAlmanacTime(timeOfDayFromMinutes(endMinutes));
+    });
+  }
+
+  void _applyQuickTemplate(EventQuickTemplate template) {
+    setState(() {
+      _kind = template.kind;
+      if (template.kind == CalendarEntryKind.event) {
+        _isUndated = false;
+      }
+      _titleController.text = template.title;
+      if (template.notesHint != null && template.notesHint!.isNotEmpty) {
+        _notesController.text = template.notesHint!;
+      }
+      if (template.colorValue != null) {
+        _selectedColor = Color(template.colorValue!);
+      }
+    });
+    if (template.kind == CalendarEntryKind.event) {
+      _applyDurationMinutes(template.durationMinutes);
+    }
+    widget.onKindChanged?.call(template.kind);
+  }
+
+  void _saveQuickTemplate() {
+    final title = _titleController.text.trim();
+    if (title.isEmpty) return;
+    final parsed = parsePersonalEventTimes(
+      startRaw: _startController.text,
+      endRaw: _endController.text,
+    );
+    var duration = 60;
+    if (parsed?.end != null) {
+      duration =
+          parsed!.end!.hour * 60 +
+          parsed.end!.minute -
+          (parsed.start.hour * 60 + parsed.start.minute);
+      if (duration <= 0) duration += 24 * 60;
+    }
+    ref
+        .read(localDataStoreProvider)
+        .upsertEventQuickTemplate(
+          profileId: _targetProfileId(),
+          template: EventQuickTemplate(
+            id: 'tpl-${DateTime.now().millisecondsSinceEpoch}',
+            title: title,
+            kind: _kind,
+            durationMinutes: duration,
+            colorValue: _selectedColor?.toARGB32(),
+            notesHint: EventFormParsing.notesOrNull(_notesController.text),
+          ),
+        );
+    setState(() {});
+  }
 
   String _resolveTitle(AppLocalizations l10n) {
     return EventFormParsing.resolveTitle(
@@ -93,8 +168,12 @@ mixin _CreateEventDialogActions on ConsumerState<CreateEventDialog> {
       String startTimeText;
       String endTimeText;
       int? reminder = _reminderMinutesBefore;
+      final untimed =
+          _startController.text.trim().isEmpty &&
+          _endController.text.trim().isEmpty;
+      final treatAsAllDay = _allDay || untimed;
 
-      if (_allDay) {
+      if (treatAsAllDay) {
         if (_endDate.isBefore(_startDate)) {
           setState(() => _error = l10n.invalidTime);
           return;
@@ -150,7 +229,7 @@ mixin _CreateEventDialogActions on ConsumerState<CreateEventDialog> {
       final pomodoro = _parsePomodoroMinutes(l10n);
       if (_error != null || pomodoro == null) return;
 
-      final parentShift = !_allDay
+      final parentShift = !treatAsAllDay
           ? resolveParentShiftEvent(
               startMinutes: range.start.hour * 60 + range.start.minute,
               endMinutes: range.end.hour * 60 + range.end.minute,
@@ -174,6 +253,9 @@ mixin _CreateEventDialogActions on ConsumerState<CreateEventDialog> {
           parentEventId: parentShift?.id,
           notes: _notesOrNull(),
           reminderMinutesBefore: reminder,
+          extraIntervals: treatAsAllDay
+              ? const []
+              : extraIntervalsFromControllers(_extraWindows),
           pomodoroEnabled: _pomodoroEnabled,
           pomodoroWorkMinutes: pomodoro.work,
           pomodoroBreakMinutes: pomodoro.breakMinutes,
@@ -253,7 +335,12 @@ mixin _CreateEventDialogActions on ConsumerState<CreateEventDialog> {
 
     try {
       await widget.onPersist(event);
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      if (widget.embedded) {
+        widget.onClose?.call();
+      } else {
+        Navigator.pop(context);
+      }
     } catch (error) {
       if (mounted) {
         setState(() {

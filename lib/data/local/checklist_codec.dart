@@ -23,6 +23,7 @@ final class ChecklistCodec {
             'id': item.id,
             'title': item.title,
             'completed': item.completed,
+            if (item.quantity != null) 'quantity': item.quantity,
             'children': _encodeItems(item.children),
           },
         )
@@ -36,6 +37,7 @@ final class ChecklistCodec {
         id: map['id'] as String,
         title: map['title'] as String,
         completed: map['completed'] as bool? ?? false,
+        quantity: (map['quantity'] as num?)?.toInt(),
         children: _decodeItems(map['children'] as List<dynamic>? ?? const []),
       );
     }).toList();

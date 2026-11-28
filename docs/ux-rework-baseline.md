@@ -1,17 +1,17 @@
 # UX rework — baseline (pre-change)
 
-**Дата:** 2026-10-01  
-**План:** UI/UX rework (CreateHub, Workspace, EventOpenPolicy, week DnD polish).
+**Дата:** 2026-10-22  
+**План:** UX Miller / Fitts / triangulation (хаб, формы 5–7 полей, жесты недели/месяца/года, Settings-сегменты). Сверено с `lib/`.
 
 ---
 
 ## 1. Journey maps (4 персоны)
 
 ### Personal owner
-1. Открыть календарь → неделя → tap слот → «+» → picker (8 пунктов) → event dialog.
-2. Hold-drag событие → preview contour → drop → persist.
-3. Tap событие → preview (week) / mixed paths (agenda).
-4. Month tap день → DayEventsSheet (cover) → create footer.
+1. Открыть календарь → неделя → tap слот (рамка + X) → «+» пропускает хаб → форма события (5–7 полей).
+2. Hold-drag событие → preview contour → drop → persist. Esc / X снимает слот.
+3. Tap событие → EventPreviewSheet (expanded). Agenda: tap preview, swipe перенос/удаление.
+4. Month: первый tap выбирает день; второй — DayEventsSheet (expanded).
 
 ### Booking owner
 1. Toolbar inbox → pending → confirm.
@@ -32,10 +32,10 @@
 
 | Режим | Tap день | Tap событие | Hold drag | Create |
 |-------|----------|-------------|-----------|--------|
-| Month | DayEventsSheet | via day sheet → Preview | — | footer + **create bar (post-1)** |
-| Week | select slot/date | **Preview** | **Move (DnD)** | bar + CreateHub |
-| Agenda | select | **Preview** | — | bar + CreateHub |
-| Year | month pick | — | — | optional bar (post-1) |
+| Month | 1-й tap — выбор, 2-й — DayEventsSheet | via day sheet → Preview | точки на другую ячейку | bar + CreateHub / footer дня |
+| Week | select slot/date; tap вне — снять слот | **Preview**; long-press — меню | **Move (DnD)**; all-day convert | bar + слот (хаб пропускается) |
+| Agenda | long-press заголовка — DayDateActions | **Preview** | карточка на другой день | bar + CreateHub |
+| Year | tap дня → месяц + дата; long-press — DayDateActions | — | — | create bar |
 
 ---
 
@@ -70,8 +70,9 @@ Automated: `flutter test test/calendar` (WeekMoveController, recognizer, drag la
 |-------|--------|-------|
 | 0 | done | this file |
 | 1 | done | CreateHub, month bar |
-| 2 | done | CalendarFlowController |
+| 2 | done | Calendar flow stays in `calendar_screen_actions.dart` (no `CalendarFlowController` class; extracting it would touch verified UX) |
 | 3 | done | WorkspaceSheet |
 | 4–4c | done | DayActions, preview, slot label |
 | 5 | done | Inbox facade |
 | 6 | done | qa + project-guide |
+| 7 | done | Miller/Fitts: expanded preview/day, формы 5–7, ChecklistView dim, hideEmpty UI, year/agenda/month gestures |

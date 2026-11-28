@@ -30,6 +30,7 @@ void main() {
     expect(access.canSeeOwnerInbox, isTrue);
     expect(access.canReleaseBooking, isTrue);
     expect(access.canShareWorkspaceInvite, isTrue);
+    expect(access.canRemoveMembers, isTrue);
   });
 
   test('booking members can only book', () {
@@ -62,7 +63,33 @@ void main() {
     const access = ProfileAccess(ProfileKind.collaborative, ProfileRole.member);
     expect(access.canConfigureWorkspace, isFalse);
     expect(access.canShareWorkspaceInvite, isFalse);
+    expect(access.canRemoveMembers, isFalse);
     expect(access.canMutateLocalCalendarData, isFalse);
     expect(access.canCreateEvents, isTrue);
+  });
+
+  test('collaborative member is view-only when the owner locked edits', () {
+    const access = ProfileAccess(
+      ProfileKind.collaborative,
+      ProfileRole.member,
+      membersViewOnly: true,
+    );
+    expect(access.isSharedViewOnly, isTrue);
+    expect(access.canCreateEvents, isFalse);
+    expect(access.canEditEvents, isFalse);
+    expect(access.canDeleteEvents, isFalse);
+    expect(access.canManageSchedules, isFalse);
+  });
+
+  test('collaborative owner still edits a view-only space', () {
+    const access = ProfileAccess(
+      ProfileKind.collaborative,
+      ProfileRole.owner,
+      membersViewOnly: true,
+    );
+    expect(access.isSharedViewOnly, isFalse);
+    expect(access.canCreateEvents, isTrue);
+    expect(access.canEditEvents, isTrue);
+    expect(access.canConfigureWorkspace, isTrue);
   });
 }

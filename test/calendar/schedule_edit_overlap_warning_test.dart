@@ -98,7 +98,8 @@ void main() {
       findsNothing,
     );
 
-    await tester.tap(find.byType(AlmanacAsyncFilledButton));
+    await tester.ensureVisible(find.byType(AlmanacDoneButton));
+    await tester.tap(find.byType(AlmanacDoneButton));
     await tester.pumpAndSettle();
 
     expect(saved, isNotNull);

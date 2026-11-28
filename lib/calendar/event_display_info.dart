@@ -3,6 +3,31 @@ import '../core/localization/app_localizations.dart';
 import 'calendar_types.dart';
 import 'event_time_utils.dart';
 
+/// Текст заметок для карточек: без id пространства и JSON слота записи.
+String? eventNotesForDisplay(AppEvent event) {
+  final notes = event.notes?.trim();
+  if (notes == null || notes.isEmpty) return null;
+  final profileId = event.contextProfileId?.trim();
+  if (profileId != null && profileId.isNotEmpty && notes == profileId) {
+    return null;
+  }
+  switch (event.entrySource) {
+    case CalendarEntrySource.bookingSlot:
+    case CalendarEntrySource.bookingOffer:
+      if (notes.startsWith('{')) return null;
+      break;
+    case CalendarEntrySource.booking:
+    case CalendarEntrySource.bookingPending:
+    case CalendarEntrySource.personal:
+    case CalendarEntrySource.scheduleGenerated:
+    case CalendarEntrySource.scheduleOverride:
+    case CalendarEntrySource.savingsGoalProjected:
+    case CalendarEntrySource.guestCalendar:
+      break;
+  }
+  return notes;
+}
+
 /// Короткий читаемый фрагмент: без служебных `[заголовков]` и обрезкой по словам.
 String? compactPreviewText(String? raw, {int maxChars = 88}) {
   if (raw == null) return null;
@@ -104,13 +129,11 @@ class EventDisplayInfo {
           details.addAll(_amountLines(event));
         }
         if (compactMetaLabels) {
-          final preview = compactPreviewText(event.notes);
+          final preview = compactPreviewText(eventNotesForDisplay(event));
           if (preview != null) details.add(preview);
         } else {
-          final notes = event.notes?.trim();
-          if (notes != null && notes.isNotEmpty) {
-            details.add(notes);
-          }
+          final notes = eventNotesForDisplay(event);
+          if (notes != null) details.add(notes);
         }
         details.addAll(_shiftPayLines(event, l10n));
       case CalendarEntryKind.note:

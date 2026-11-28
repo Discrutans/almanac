@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../localization/app_localizations.dart';
 import '../theme/almanac_tokens.dart';
+import 'almanac_dialogs.dart';
 
 /// Форматирует введённые цифры в HH:mm (двоеточие подставляется автоматически).
 class AlmanacTimeInputFormatter extends TextInputFormatter {
@@ -86,7 +87,7 @@ String formatAlmanacTime(TimeOfDay time) {
 }
 
 /// Поле времени: только цифры, двоеточие подставляется само; опционально — picker.
-class AlmanacTimeField extends StatelessWidget {
+class AlmanacTimeField extends StatefulWidget {
   const AlmanacTimeField({
     super.key,
     required this.controller,
@@ -108,21 +109,31 @@ class AlmanacTimeField extends StatelessWidget {
   final VoidCallback? onChanged;
   final bool isDense;
 
-  Future<void> _pickTime(BuildContext context) async {
-    final current = parseAlmanacTime(controller.text);
-    final picked = await showTimePicker(
+  @override
+  State<AlmanacTimeField> createState() => _AlmanacTimeFieldState();
+}
+
+class _AlmanacTimeFieldState extends State<AlmanacTimeField> {
+  late final FocusNode _focusNode = FocusNode(
+    debugLabel: 'almanac-time-${widget.label}',
+  );
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickTime() async {
+    final current = parseAlmanacTime(widget.controller.text);
+    final picked = await showAlmanacTimePicker(
       context: context,
       initialTime: current ?? TimeOfDay.now(),
-      builder: (context, child) {
-        return MediaQuery(
-          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
+      alwaysUse24HourFormat: true,
     );
-    if (picked == null) return;
-    controller.text = formatAlmanacTime(picked);
-    onChanged?.call();
+    if (!mounted || picked == null) return;
+    widget.controller.text = formatAlmanacTime(picked);
+    widget.onChanged?.call();
   }
 
   @override
@@ -130,8 +141,9 @@ class AlmanacTimeField extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
 
     return TextField(
-      controller: controller,
-      readOnly: readOnly,
+      controller: widget.controller,
+      focusNode: _focusNode,
+      readOnly: widget.readOnly,
       keyboardType: TextInputType.number,
       textInputAction: TextInputAction.next,
       style: Theme.of(context).textTheme.bodyMedium,
@@ -139,21 +151,21 @@ class AlmanacTimeField extends StatelessWidget {
         FilteringTextInputFormatter.digitsOnly,
         AlmanacTimeInputFormatter(),
       ],
-      onChanged: readOnly ? null : (_) => onChanged?.call(),
+      onChanged: widget.readOnly ? null : (_) => widget.onChanged?.call(),
       decoration: InputDecoration(
-        labelText: label,
-        hintText: hintText ?? l10n.timeFieldHint,
-        helperText: helperText == null
-            ? (isDense ? null : l10n.timeFieldHelper)
-            : (helperText!.isEmpty ? null : helperText),
+        labelText: widget.label,
+        hintText: widget.hintText,
+        helperText: widget.helperText == null || widget.helperText!.isEmpty
+            ? null
+            : widget.helperText,
         helperMaxLines: 2,
-        suffixIcon: showPicker && !readOnly
+        suffixIcon: widget.showPicker && !widget.readOnly
             ? IconButton(
                 tooltip: l10n.pickTimeTooltip,
                 icon: const Icon(Icons.schedule_outlined, size: 18),
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                onPressed: () => _pickTime(context),
+                onPressed: _pickTime,
               )
             : null,
       ),
@@ -201,12 +213,11 @@ class AlmanacTimeRangeFields extends StatelessWidget {
             readOnly: _startLocked,
           ),
         ),
-        const SizedBox(width: AlmanacSpacing.sm),
+        const SizedBox(width: AlmanacSpacing.xs),
         Expanded(
           child: AlmanacTimeField(
             controller: endController,
             label: endOptional ? l10n.endTimeOptional : endLabel,
-            helperText: endOptional ? l10n.endTimeOptionalHint : null,
             readOnly: _endLocked,
           ),
         ),

@@ -5,6 +5,7 @@ import '../../calendar_types.dart';
 
 enum CalendarEntryKindSelectorStyle { segmented, pills }
 
+/// Проверено 2026-11-03: не менять без явного запроса.
 /// Переключатель типа записи: событие · заметка · чек-лист.
 class CalendarEntryKindSelector extends StatelessWidget {
   const CalendarEntryKindSelector({

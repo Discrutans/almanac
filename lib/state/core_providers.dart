@@ -74,6 +74,9 @@ final weekHourZoomLevelProvider =
       WeekHourZoomLevelNotifier.new,
     );
 
+/// Инкремент при смене hide-empty / padding недельной сетки.
+final weekGridPrefsRevisionProvider = StateProvider<int>((ref) => 0);
+
 /// Встроенные + сохранённые пользователем цвета акцента.
 final accentPresetColorsProvider = Provider<List<Color>>((ref) {
   ref.watch(accentPresetsRevisionProvider);

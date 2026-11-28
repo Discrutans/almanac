@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'week_hour_axis.dart';
 
+/// Проверено 2026-11-03: не менять без явного запроса.
 /// Заливка события внутри квадратных ячеек сетки (час или доля, напр. 15 мин).
 ///
 /// Геометрия и радиус совпадают с пустой сеткой ([weekHourCellRect]).
@@ -36,7 +37,9 @@ class WeekEventCellContourPainter extends CustomPainter {
             ..color = borderColor!
             ..style = PaintingStyle.stroke
             ..strokeWidth = borderWidth);
-    const radius = kWeekHourCellRadius;
+    final radius = weekHourCellRadiusFor(
+      axis.hourHeight - 2 * kWeekHourCellInset,
+    );
 
     final pieces = weekEventFillPieces(
       axis: axis,

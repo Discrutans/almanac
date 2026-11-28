@@ -12,25 +12,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kalender/kalender.dart';
 
-AppEvent _shift() {
-  final day = DateTime(2026, 9, 8);
+AppEvent _lockedSeries() {
   return AppEvent(
-    id: 'schedule-abc-${day.millisecondsSinceEpoch}',
+    id: 'series-1',
     dateTimeRange: DateTimeRange(
       start: DateTime(2026, 9, 8, 10),
       end: DateTime(2026, 9, 8, 12),
     ),
-    title: 'Смена',
+    title: 'Серия',
     startTime: '10:00',
     endTime: '12:00',
     color: Colors.teal,
-    seriesId: 'schedule-abc',
+    rrule: 'FREQ=DAILY;INTERVAL=1',
     interaction: EventInteraction.allowNone(),
   );
 }
 
 Widget _harness({required WeekMoveController move}) {
-  final event = _shift();
+  final event = _lockedSeries();
   return ProviderScope(
     child: MaterialApp(
       locale: const Locale('ru'),
@@ -75,7 +74,7 @@ Widget _harness({required WeekMoveController move}) {
 }
 
 void main() {
-  testWidgets('short drag on locked shift does not offer a move', (
+  testWidgets('short drag on locked series does not offer a move', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(400, 900));
@@ -94,7 +93,7 @@ void main() {
     expect(move.active, isFalse);
   });
 
-  testWidgets('one-second hold on locked shift offers unlock candidate', (
+  testWidgets('one-second hold on locked series offers unlock candidate', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(400, 900));

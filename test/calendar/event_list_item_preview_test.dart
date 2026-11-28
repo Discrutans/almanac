@@ -69,7 +69,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Изменить'), findsNothing);
-    expect(find.text('10:00 - 11:00'), findsOneWidget);
+    expect(find.text('10:00–11:00'), findsOneWidget);
 
     await tester.tap(find.text('Карточка дня'));
     await tester.pumpAndSettle();
@@ -85,7 +85,7 @@ void main() {
     const note =
         'Проверка заполнения заметок, списка, недели и карточек. '
         'Длинный текст для оценки обрезки, переносов и tooltip. '
-        'Смена · чек-лист · накопление · событие · помодоро · доход.';
+        'Смена · чек-лист · накопление · событие · таймер концентрации · доход.';
 
     await tester.pumpWidget(
       _app(
@@ -259,7 +259,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final titleBox = tester.getRect(find.text(title));
-    final timeBox = tester.getRect(find.text('03:17 - 08:17'));
+    final timeBox = tester.getRect(find.text('03:17–08:17'));
     final notesBox = tester.getRect(find.text(notes));
 
     expect(timeBox.bottom, lessThanOrEqualTo(titleBox.top + 1));

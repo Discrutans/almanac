@@ -17,13 +17,24 @@ import 'week_move_controller.dart';
 import 'week_move_offer.dart';
 import 'week_move_scope.dart';
 import 'week_move_types.dart';
+import 'week_event_actions_scope.dart';
 import 'week_selection_frame.dart';
 import 'week_ui_tokens.dart';
 
 typedef WeekEventMoveCallback =
-    void Function(AppEvent event, DateTime targetDate, [TimeOfDay? startTime]);
+    void Function(
+      AppEvent event,
+      DateTime targetDate, [
+      TimeOfDay? startTime,
+      int intervalIndex,
+    ]);
 typedef WeekEventResizeCallback =
-    void Function(AppEvent event, int startMinutes, int endMinutes);
+    void Function(
+      AppEvent event,
+      int startMinutes,
+      int endMinutes, [
+      int intervalIndex,
+    ]);
 
 /// Колонка одного дня недели: часовая сетка; безвременные — в scrollable dock.
 class WeekDayColumn extends StatelessWidget {
@@ -48,7 +59,6 @@ class WeekDayColumn extends StatelessWidget {
     this.onHourAxisExpand,
     this.showDivider = true,
     this.axis,
-    this.allDayBandHeight,
     this.timedScrollController,
     this.lockTimedScroll = false,
     this.showAllDayBand = true,
@@ -66,6 +76,7 @@ class WeekDayColumn extends StatelessWidget {
     this.selectedSlot,
     this.onSelectedSlotChanged,
     this.onLiveMinutesChanged,
+    this.showSlotTimeLabel = true,
   });
 
   final DateTime date;
@@ -87,8 +98,6 @@ class WeekDayColumn extends StatelessWidget {
   final ValueChanged<int>? onHourAxisExpand;
   final bool showDivider;
   final WeekHourAxis? axis;
-  @Deprecated('all-day lives in padding hours; unused, always treat as 0')
-  final double? allDayBandHeight;
   final ScrollController? timedScrollController;
   final bool lockTimedScroll;
   final bool showAllDayBand;
@@ -106,21 +115,17 @@ class WeekDayColumn extends StatelessWidget {
   final WeekGridSlot? selectedSlot;
   final ValueChanged<WeekGridSlot?>? onSelectedSlotChanged;
   final ValueChanged<int?>? onLiveMinutesChanged;
+  final bool showSlotTimeLabel;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final highlight = context.profileHighlight;
-
-    final background = selected
-        ? highlight.accentEnd.withValues(alpha: 0.07)
-        : null;
 
     final resolvedAxis =
         axis ??
         WeekHourAxis.fromEvents(
           events: events,
-          hideEmptyHours: hideEmptyWeekHours,
+          hideEmptyHours: false,
           expanded: forceFullHourAxis || selectedSlot != null,
           paddingBefore: weekHourPaddingBefore,
           paddingAfter: weekHourPaddingAfter,
@@ -157,6 +162,7 @@ class WeekDayColumn extends StatelessWidget {
       selectedSlot: selectedSlot,
       onSelectedSlotChanged: onSelectedSlotChanged,
       onLiveMinutesChanged: onLiveMinutesChanged,
+      showSlotTimeLabel: showSlotTimeLabel,
     );
 
     // Divider only on the axis-tall canvas so collapse pad doesn't stretch it.
@@ -200,18 +206,22 @@ class WeekDayColumn extends StatelessWidget {
       );
     }
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: background,
-        border: Border(
-          right: showDivider && !showTimedGrid
-              ? BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.22))
-              : BorderSide.none,
+    return Semantics(
+      selected: selected,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            right: showDivider && !showTimedGrid
+                ? BorderSide(
+                    color: scheme.outlineVariant.withValues(alpha: 0.22),
+                  )
+                : BorderSide.none,
+          ),
         ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [if (showTimedGrid) timedGrid],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [if (showTimedGrid) timedGrid],
+        ),
       ),
     );
   }
@@ -265,6 +275,9 @@ class WeekAllDayBand extends StatelessWidget {
                   ? null
                   : profileNamesById[events[i].contextProfileId],
               onTap: () => onEditEvent(events[i]),
+              onLongPress: () => WeekEventActionsScope.maybeOf(
+                context,
+              )?.showMenu(context, events[i]),
               moveEnabled: moveEnabled,
               dragSession: dragSession,
             ),
@@ -317,6 +330,7 @@ class WeekTimedDayCanvas extends StatefulWidget {
     this.selectedSlot,
     this.onSelectedSlotChanged,
     this.onLiveMinutesChanged,
+    this.showSlotTimeLabel = true,
   });
 
   final DateTime date;
@@ -342,6 +356,7 @@ class WeekTimedDayCanvas extends StatefulWidget {
   final WeekGridSlot? selectedSlot;
   final ValueChanged<WeekGridSlot?>? onSelectedSlotChanged;
   final ValueChanged<int?>? onLiveMinutesChanged;
+  final bool showSlotTimeLabel;
 
   @override
   State<WeekTimedDayCanvas> createState() => _WeekTimedDayCanvasState();
@@ -349,6 +364,7 @@ class WeekTimedDayCanvas extends StatefulWidget {
 
 class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
   String? _resizeEventId;
+  var _resizeIntervalIndex = 0;
   int? _resizeStart;
   int? _resizeEnd;
   var _resizeStartEdge = true;
@@ -371,32 +387,25 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (widget.dragSession.armedEventId != armedId) return;
-      if (armedId == null) {
-        widget.onLiveMinutesChanged?.call(null);
-        return;
-      }
-      final event = widget.events
-          .where((item) => item.id == armedId)
-          .firstOrNull;
-      if (event != null) {
-        widget.onLiveMinutesChanged?.call(eventStartMinutesOfDay(event));
-      }
+      widget.onLiveMinutesChanged?.call(null);
     });
   }
 
   List<WeekTimedPlacement> get _placements {
-    final packed = packWeekTimedEvents(widget.events);
+    final packed = packWeekTimedEvents(widget.events, day: widget.date);
     packed.sort((a, b) => a.columnIndex.compareTo(b.columnIndex));
     if (_resizeEventId == null) return packed;
     return [
       for (final placement in packed)
-        if (placement.event.id == _resizeEventId)
+        if (placement.event.id == _resizeEventId &&
+            placement.intervalIndex == _resizeIntervalIndex)
           WeekTimedPlacement(
             event: placement.event,
             startMinutes: _resizeStart ?? placement.startMinutes,
             endMinutes: _resizeEnd ?? placement.endMinutes,
             columnIndex: placement.columnIndex,
             columnCount: placement.columnCount,
+            intervalIndex: placement.intervalIndex,
           )
         else
           placement,
@@ -427,13 +436,20 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
     _notifyLiveMinutes();
   }
 
-  void _beginResize(AppEvent event, {required bool startEdge}) {
-    final start = eventStartMinutesOfDay(event);
-    final end = eventDisplayEndMinutesOfDay(event);
+  void _beginResize(
+    AppEvent event, {
+    required bool startEdge,
+    int intervalIndex = 0,
+    int? startMinutes,
+    int? endMinutes,
+  }) {
+    final start = startMinutes ?? eventStartMinutesOfDay(event);
+    final end = endMinutes ?? eventDisplayEndMinutesOfDay(event);
     widget.onResizeStarted?.call(startEdge ? start : end);
     widget.onResizeApplyChanged?.call(_reapplyResizeAtGlobal);
     setState(() {
       _resizeEventId = event.id;
+      _resizeIntervalIndex = intervalIndex;
       _resizeStart = start;
       _resizeEnd = end;
       _resizeStartEdge = startEdge;
@@ -466,15 +482,6 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
         _resizeEnd = next.clamp(start + kWeekTimeSnapMinutes, 24 * 60);
       }
     });
-    if (_resizingSlot) {
-      widget.onSelectedSlotChanged?.call(
-        WeekGridSlot(
-          date: widget.date,
-          startMinutes: _resizeStart ?? start,
-          endMinutes: _resizeEnd ?? end,
-        ),
-      );
-    }
     _notifyLiveMinutes();
     if (notifyParent) {
       widget.onResizeDragUpdate?.call(global);
@@ -489,8 +496,10 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
     final resizingSlot = _resizingSlot;
     final event = widget.events.where((item) => item.id == id).firstOrNull;
     widget.onResizeApplyChanged?.call(null);
+    final intervalIndex = _resizeIntervalIndex;
     setState(() {
       _resizeEventId = null;
+      _resizeIntervalIndex = 0;
       _resizeStart = null;
       _resizeEnd = null;
       _resizingSlot = false;
@@ -500,7 +509,7 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
         WeekGridSlot(date: widget.date, startMinutes: start, endMinutes: end),
       );
     } else if (event != null && start != null && end != null) {
-      widget.onEventResized?.call(event, start, end);
+      widget.onEventResized?.call(event, start, end, intervalIndex);
     }
     widget.onResizeEnded?.call();
     widget.onLiveMinutesChanged?.call(null);
@@ -514,23 +523,41 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
     }
     if (y == null) return;
     final raw = widget.axis.minutesForY(y);
-    final existing = widget.selectedSlot;
-    if (existing != null) {
-      final duration = (existing.endMinutes - existing.startMinutes).clamp(
-        kWeekTimeSnapMinutes,
-        24 * 60,
-      );
-      final start = weekHourFloorMinutes(raw).clamp(0, 24 * 60 - duration);
-      final slot = existing.movedTo(date: widget.date, startMinutes: start);
-      widget.onSelectedSlotChanged?.call(slot);
-      widget.onHourAxisExpand?.call(slot.startMinutes);
-      return;
-    }
     final time = timeOfDayFromMinutes(weekHourFloorMinutes(raw));
     final slot = WeekGridSlot.fromTap(widget.date, time);
     widget.onSelectedSlotChanged?.call(slot);
     widget.onHourAxisExpand?.call(slot.startMinutes);
-    widget.onEmptySlotTap?.call(widget.date, time);
+    widget.onEmptySlotTap?.call(widget.date, slot.startTime);
+  }
+
+  void _beginCreateDrag(double localY) {
+    HapticFeedback.lightImpact();
+    final start = weekHourFloorMinutes(
+      widget.axis.minutesForY(localY),
+    ).clamp(0, 24 * 60 - kWeekCreateDurationMinutes);
+    final slot = WeekGridSlot(
+      date: widget.date,
+      startMinutes: start,
+      endMinutes: (start + kWeekCreateDurationMinutes).clamp(
+        start + kWeekTimeSnapMinutes,
+        24 * 60,
+      ),
+    );
+    widget.onSelectedSlotChanged?.call(slot);
+    widget.onHourAxisExpand?.call(slot.startMinutes);
+  }
+
+  void _updateCreateDrag(double localY) {
+    final existing = widget.selectedSlot;
+    if (existing == null || !existing.isOnDate(widget.date)) return;
+    final minutes = widget.axis.snapMinutesForY(localY);
+    final start = existing.startMinutes;
+    final end = minutes <= start
+        ? start + kWeekTimeSnapMinutes
+        : minutes.clamp(start + kWeekTimeSnapMinutes, 24 * 60);
+    widget.onSelectedSlotChanged?.call(
+      WeekGridSlot(date: widget.date, startMinutes: start, endMinutes: end),
+    );
   }
 
   List<Widget> _allDayInExtraHours(double width) {
@@ -576,8 +603,15 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
     ];
   }
 
-  void _offerMove(BuildContext context, PointerDownEvent event, WeekMoveCandidate candidate) {
-    if (!widget.moveEnabled) return;
+  void _offerMove(
+    BuildContext context,
+    PointerDownEvent event,
+    WeekMoveCandidate candidate,
+  ) {
+    final slotMove =
+        candidate.payload is WeekMoveSlotPayload &&
+        widget.onSelectedSlotChanged != null;
+    if (!widget.moveEnabled && !slotMove) return;
     final move = WeekMoveScope.maybeOf(context);
     move?.offer(
       pointer: event.pointer,
@@ -616,19 +650,20 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
                     ? (_resizeEnd ?? slot.endMinutes)
                     : slot.endMinutes)
               : 0;
-          final armed = _armedPlacement(placements);
+          final armedPlacements = _armedPlacements(placements);
           // Keep slot/armed mounted while dragging so the pointer Listener
           // stays in the original hit-test; hide them so only the timed
           // viewport overlay shows the landing contour.
           final paintSlot = showSlot;
-          final paintArmed = !showSlot && armed != null;
+          final paintArmed = !showSlot && armedPlacements.isNotEmpty;
           final hideSlotWhileDragging =
               showSlot && _hideSlotWhileDragging(move, slot);
           final hideArmedWhileDragging =
-              armed != null && _hideArmedWhileDragging(move, armed.event);
+              armedPlacements.isNotEmpty &&
+              _hideArmedWhileDragging(move, armedPlacements.first.event);
           final liveMinutes = (_resizeEventId != null || _resizingSlot)
               ? (_resizeStartEdge ? _resizeStart : _resizeEnd)
-              : (armed != null ? armed.startMinutes : null);
+              : null;
           final accent = Theme.of(context).colorScheme.primary;
           // Lower cascade columns first so higher index paints on top.
           final ordered = [...placements]
@@ -639,14 +674,38 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
               if (widget.paintLines)
                 Positioned.fill(child: WeekHourGridLines(axis: widget.axis)),
               Positioned.fill(
-                child: GestureDetector(
+                child: RawGestureDetector(
                   behavior: HitTestBehavior.translucent,
-                  onTapDown: (details) => _emptyTapY = details.localPosition.dy,
-                  onTap: _onEmptyTap,
+                  gestures: {
+                    WeekMouseCreateDragRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                          WeekMouseCreateDragRecognizer
+                        >(() => WeekMouseCreateDragRecognizer(), (instance) {
+                          instance.onStart = (details) =>
+                              _beginCreateDrag(details.localPosition.dy);
+                          instance.onUpdate = (details) =>
+                              _updateCreateDrag(details.localPosition.dy);
+                        }),
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTapDown: (details) =>
+                        _emptyTapY = details.localPosition.dy,
+                    onTap: _onEmptyTap,
+                    onLongPressStart: (details) =>
+                        _beginCreateDrag(details.localPosition.dy),
+                    onLongPressMoveUpdate: (details) =>
+                        _updateCreateDrag(details.localPosition.dy),
+                  ),
                 ),
               ),
               ..._allDayInExtraHours(width),
-              for (final placement in ordered) _tileFor(placement, width),
+              for (final placement in ordered)
+                if (placement.event.isFromWorkSchedule)
+                  _scheduleBandFor(placement, width),
+              for (final placement in ordered)
+                if (!placement.event.isFromWorkSchedule)
+                  _tileFor(placement, width),
               // Now-line above tiles, below selection handles.
               if (widget.showNowLine)
                 Positioned.fill(
@@ -666,15 +725,19 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
                       fillAlpha: WeekUiTokens.slotFillAlpha,
                       borderWidth: WeekUiTokens.slotBorderWidth,
                       liveMinutes: liveMinutes,
-                      dragSlot: widget.moveEnabled ? slot : null,
+                      showTimeLabel: widget.showSlotTimeLabel,
+                      absorbBodyTaps: true,
                       dragging: hideSlotWhileDragging,
-                      onBodyPointerDown: widget.moveEnabled
-                          ? (event) => _offerMove(
-                                context,
-                                event,
-                                weekMoveCandidateForSlot(slot),
-                              )
+                      dragSlot: widget.onSelectedSlotChanged != null
+                          ? slot
                           : null,
+                      onBodyPointerDown: widget.onSelectedSlotChanged == null
+                          ? null
+                          : (event) => _offerMove(
+                              context,
+                              event,
+                              weekMoveCandidateForSlot(slot),
+                            ),
                       onStartHandleDrag: (details) {
                         if (!_resizingSlot) {
                           _beginSlotResize(startEdge: true);
@@ -692,48 +755,71 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
                   ),
                 ),
               if (paintArmed)
-                Positioned.fill(
-                  child: Opacity(
-                    opacity: hideArmedWhileDragging ? 0 : 1,
-                    child: WeekSelectionFrame(
-                      axis: widget.axis,
-                      startMinutes: armed.startMinutes,
-                      endMinutes: armed.endMinutes,
-                      color: accent,
-                      fillAlpha: WeekUiTokens.armedFillAlpha,
-                      borderWidth: WeekUiTokens.armedBorderWidth,
-                      liveMinutes: liveMinutes,
-                      dragging: hideArmedWhileDragging,
-                      dragEvent: widget.moveEnabled ? armed.event : null,
-                      onBodyPointerDown: widget.moveEnabled
-                          ? (event) => _offerMove(
+                for (final armed in armedPlacements)
+                  Positioned.fill(
+                    child: Opacity(
+                      opacity: hideArmedWhileDragging ? 0 : 1,
+                      child: WeekSelectionFrame(
+                        axis: widget.axis,
+                        startMinutes: armed.startMinutes,
+                        endMinutes: armed.endMinutes,
+                        color: accent,
+                        fillAlpha: WeekUiTokens.armedFillAlpha,
+                        borderWidth: WeekUiTokens.armedBorderWidth,
+                        liveMinutes: liveMinutes,
+                        dragging: hideArmedWhileDragging,
+                        dragEvent: widget.moveEnabled ? armed.event : null,
+                        onBodyPointerDown: widget.moveEnabled
+                            ? (event) => _offerMove(
                                 context,
                                 event,
-                                weekMoveCandidateForArmedEvent(armed.event),
+                                weekMoveCandidateForArmedEvent(
+                                  armed.event,
+                                  intervalIndex: armed.intervalIndex,
+                                  sourceDate: widget.date,
+                                  sourceStartMinutes: armed.startMinutes,
+                                  sourceEndMinutes: armed.endMinutes,
+                                ),
                               )
-                          : null,
-                      onStartHandleDrag: widget.onEventResized == null
-                          ? null
-                          : (details) {
-                              if (_resizeEventId != armed.event.id) {
-                                _beginResize(armed.event, startEdge: true);
-                              }
-                              _updateResizeAtGlobal(details.globalPosition);
-                            },
-                      onEndHandleDrag: widget.onEventResized == null
-                          ? null
-                          : (details) {
-                              if (_resizeEventId != armed.event.id) {
-                                _beginResize(armed.event, startEdge: false);
-                              }
-                              _updateResizeAtGlobal(details.globalPosition);
-                            },
-                      onHandleDragEnd: widget.onEventResized == null
-                          ? null
-                          : _finishResize,
+                            : null,
+                        onStartHandleDrag: widget.onEventResized == null
+                            ? null
+                            : (details) {
+                                if (_resizeEventId != armed.event.id ||
+                                    _resizeIntervalIndex !=
+                                        armed.intervalIndex) {
+                                  _beginResize(
+                                    armed.event,
+                                    startEdge: true,
+                                    intervalIndex: armed.intervalIndex,
+                                    startMinutes: armed.startMinutes,
+                                    endMinutes: armed.endMinutes,
+                                  );
+                                }
+                                _updateResizeAtGlobal(details.globalPosition);
+                              },
+                        onEndHandleDrag: widget.onEventResized == null
+                            ? null
+                            : (details) {
+                                if (_resizeEventId != armed.event.id ||
+                                    _resizeIntervalIndex !=
+                                        armed.intervalIndex) {
+                                  _beginResize(
+                                    armed.event,
+                                    startEdge: false,
+                                    intervalIndex: armed.intervalIndex,
+                                    startMinutes: armed.startMinutes,
+                                    endMinutes: armed.endMinutes,
+                                  );
+                                }
+                                _updateResizeAtGlobal(details.globalPosition);
+                              },
+                        onHandleDragEnd: widget.onEventResized == null
+                            ? null
+                            : _finishResize,
+                      ),
                     ),
                   ),
-                ),
               // Must be Positioned: a loose WeekHourLabels child would shrink
               // the Stack to the label gutter width, so overflowing tiles paint
               // but do not receive taps (Clip.none).
@@ -746,11 +832,45 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
                   child: WeekHourLabels(
                     axis: widget.axis,
                     liveMinutes: liveMinutes,
+                    rangeStartMinutes: showSlot ? slotStart : null,
+                    rangeEndMinutes: showSlot ? slotEnd : null,
                   ),
                 ),
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _scheduleBandFor(WeekTimedPlacement placement, double width) {
+    final top = widget.axis.yForMinutes(placement.startMinutes);
+    final bottom = widget.axis.yForMinutes(placement.endMinutes);
+    final height = (bottom - top).clamp(
+      kWeekHourMinEventHeight,
+      double.infinity,
+    );
+    return Positioned(
+      key: ValueKey(
+        'week-schedule-band-${placement.event.id}-${placement.intervalIndex}',
+      ),
+      top: top,
+      left: 0,
+      width: width,
+      height: height,
+      child: WeekHourEventTile(
+        event: placement.event,
+        activeProfileId: widget.activeProfileId,
+        axis: widget.axis,
+        startMinutes: placement.startMinutes,
+        endMinutes: placement.endMinutes,
+        profileSeedColor: placement.event.contextProfileId == null
+            ? null
+            : widget.profileSeedColors[placement.event.contextProfileId],
+        profileLabel: placement.event.contextProfileId == null
+            ? null
+            : widget.profileNamesById[placement.event.contextProfileId],
+        interactive: false,
       ),
     );
   }
@@ -788,23 +908,40 @@ class _WeekTimedDayCanvasState extends State<WeekTimedDayCanvas> {
             ? null
             : widget.profileNamesById[placement.event.contextProfileId],
         onTap: () {
-          if (armed || widget.dragSession.onArmed == null) {
+          final locked = weekEventShowsLock(
+            placement.event,
+            lockedByOther: widget.dragSession.isLockedByOther(
+              placement.event.id,
+            ),
+            armed: armed,
+          );
+          final open = locked || armed || widget.dragSession.onArmed == null;
+          if (open) {
             widget.onEditEvent(placement.event);
           } else {
             widget.onSelectedSlotChanged?.call(null);
             widget.dragSession.onArmed!(placement.event);
           }
         },
+        onLongPress: () => WeekEventActionsScope.maybeOf(
+          context,
+        )?.showMenu(context, placement.event),
         moveEnabled: widget.moveEnabled,
         dragSession: widget.dragSession,
+        intervalIndex: placement.intervalIndex,
       ),
     );
   }
 
-  WeekTimedPlacement? _armedPlacement(List<WeekTimedPlacement> placements) {
+  List<WeekTimedPlacement> _armedPlacements(
+    List<WeekTimedPlacement> placements,
+  ) {
     final id = widget.dragSession.armedEventId;
-    if (id == null) return null;
-    return placements.where((item) => item.event.id == id).firstOrNull;
+    if (id == null) return const [];
+    return [
+      for (final item in placements)
+        if (item.event.id == id && !item.event.isFromWorkSchedule) item,
+    ];
   }
 }
 
@@ -814,6 +951,7 @@ class _WeekDraggableHourTile extends StatefulWidget {
     required this.event,
     required this.activeProfileId,
     required this.onTap,
+    this.onLongPress,
     required this.moveEnabled,
     this.axis,
     this.startMinutes,
@@ -822,6 +960,7 @@ class _WeekDraggableHourTile extends StatefulWidget {
     this.profileSeedColor,
     this.profileLabel,
     this.dragSession = WeekDragSession.empty,
+    this.intervalIndex = 0,
   });
 
   final DateTime date;
@@ -832,10 +971,12 @@ class _WeekDraggableHourTile extends StatefulWidget {
   final double? contentMaxWidth;
   final String activeProfileId;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final bool moveEnabled;
   final Color? profileSeedColor;
   final String? profileLabel;
   final WeekDragSession dragSession;
+  final int intervalIndex;
 
   @override
   State<_WeekDraggableHourTile> createState() => _WeekDraggableHourTileState();
@@ -887,6 +1028,10 @@ class _WeekDraggableHourTileState extends State<_WeekDraggableHourTile>
     final candidate = weekMoveCandidateForEvent(
       event: widget.event,
       session: widget.dragSession,
+      intervalIndex: widget.intervalIndex,
+      sourceDate: widget.date,
+      sourceStartMinutes: widget.startMinutes,
+      sourceEndMinutes: widget.endMinutes,
     );
     if (candidate == null) return;
     move.offer(
@@ -936,17 +1081,15 @@ class _WeekDraggableHourTileState extends State<_WeekDraggableHourTile>
       profileSeedColor: widget.profileSeedColor,
       profileLabel: widget.profileLabel,
       onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
       locked: _showLock,
       armed: _armed,
     );
 
-    final dragging = move?.active == true &&
-        move!.draggingEvent?.id == widget.event.id;
+    final dragging =
+        move?.active == true && move!.draggingEvent?.id == widget.event.id;
     final content = dragging
-        ? Opacity(
-            opacity: WeekUiTokens.draggingSourceOpacity,
-            child: tile,
-          )
+        ? Opacity(opacity: WeekUiTokens.draggingSourceOpacity, child: tile)
         : tile;
 
     return Listener(

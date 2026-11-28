@@ -6,10 +6,15 @@ import '../core/localization/app_localizations.dart';
 /// Обновление Android home widget «Сегодня».
 abstract final class TodayHomeWidgetService {
   static const androidWidgetName = 'TodayEventsWidget';
-  static const _channel = MethodChannel('com.example.almanac/today_widget');
+  static const _channel = MethodChannel('com.discrutans.almanac/today_widget');
 
   static Future<void> updateTodayEvents(List<AppEvent> events) async {
     if (kIsWeb) return;
+    try {
+      ServicesBinding.instance;
+    } catch (_) {
+      return;
+    }
 
     final today = DateTime.now();
     final todayEvents = events

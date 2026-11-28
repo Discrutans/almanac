@@ -9,7 +9,6 @@ import '../data/profiles/profile_scoped_repositories.dart';
 import '../data/savings/savings_goal_repository.dart';
 import '../platform/group_plan_repository.dart';
 import '../platform/platform_config_repository.dart';
-import '../platform/ydb/ydb_invite.dart';
 import 'core_providers.dart';
 import 'repository_providers.dart';
 
@@ -229,33 +228,19 @@ class ContextProfilesNotifier extends Notifier<ContextProfilesState> {
     return profile;
   }
 
-  Future<ContextProfile> joinYdb({
+  ContextProfile attachCloudSpace({
+    required String spaceId,
     required String name,
-    required YdbWorkspaceInvite invite,
-  }) async {
-    await ref
-        .read(localDataStoreProvider)
-        .ydbConnectionStore
-        .save(invite.connection);
-    final profile = joinShared(
-      name: invite.name ?? name,
-      profileId: invite.connection.workspaceProfileId,
-      kind: invite.kind,
-      serverBaseUrl: '',
-      apiKey: invite.connection.workspaceApiKey,
-    );
-    _platformConfigRepo.updateSyncPreferences(
-      profileId: profile.id,
-      autoPush: true,
-      autoPull: true,
-    );
-    _sync();
-    ref.read(platformSettingsRevisionProvider.notifier).state++;
-    final sync = ref.read(remoteSyncServiceProvider);
-    if (sync.isEnabled) {
-      await sync.pullRemoteChanges(onlyProfileId: profile.id);
+    required ProfileKind kind,
+    required ProfileRole role,
+  }) {
+    final existing = _profileRepo.getById(spaceId);
+    if (existing != null) {
+      _profileRepo.setActive(existing.id);
+      _sync();
+      return existing;
     }
-    return profile;
+    return create(name, kind: kind, role: role, id: spaceId);
   }
 
   void rename({required String id, required String name}) {
@@ -296,12 +281,6 @@ final contextProfilesProvider =
 /// Активный профиль (удобный shorthand).
 final activeProfileNotifierProvider = Provider<ContextProfile>((ref) {
   return ref.watch(contextProfilesProvider).active;
-});
-
-final activeProfileAccessProvider = Provider<ProfileAccess>((ref) {
-  final override = ref.watch(profileAccessOverrideProvider);
-  if (override != null) return override;
-  return ref.watch(contextProfilesProvider).active.access;
 });
 
 /// Временный тестовый интерфейс (не меняет сохранённый профиль).

@@ -12,6 +12,7 @@ import '../widgets/chrome/calendar_date_row.dart';
 import '../widgets/chrome/calendar_grid_panel.dart';
 import '../widgets/chrome/date_cell.dart';
 import '../widgets/chrome/month_statistics_panel.dart';
+import '../widgets/event_list_item.dart';
 
 /// Месячный вид: frosted-сетка фиксированной высоты и статистика снизу.
 class MonthCalendarView extends StatelessWidget {
@@ -22,6 +23,7 @@ class MonthCalendarView extends StatelessWidget {
     required this.events,
     required this.onDateSelected,
     this.onDateLongPress,
+    this.onMoveEventToDate,
     required this.activeProfileId,
     this.schedules = const [],
     this.colorFilter = const {},
@@ -32,12 +34,13 @@ class MonthCalendarView extends StatelessWidget {
   final List<AppEvent> events;
   final ValueChanged<DateTime> onDateSelected;
   final ValueChanged<DateTime>? onDateLongPress;
+  final EventMoveToDateCallback? onMoveEventToDate;
   final String activeProfileId;
   final List<CyclicWorkSchedule> schedules;
   final Set<int> colorFilter;
 
   static const _weekdayHeaderHeight = 18.0;
-  static const _minStatsHeight = 80.0;
+  static const _minStatsHeight = 56.0;
 
   static double _chromeHeightFor(BuildContext context) {
     final weekdayHeight = MediaQuery.textScalerOf(
@@ -68,8 +71,8 @@ class MonthCalendarView extends StatelessWidget {
             rowHeight * weekCount + math.max(0, weekCount - 1).toDouble();
         final chromeHeight = _chromeHeightFor(context);
         final naturalGridHeight = chromeHeight + gridBodyHeight;
-        final showStats =
-            constraints.maxHeight >= naturalGridHeight + _minStatsHeight;
+        final leftover = constraints.maxHeight - naturalGridHeight;
+        final showStats = leftover >= _minStatsHeight;
         final isCompact = DateCellLayout.isCompact(constraints.maxWidth);
         final scheme = Theme.of(context).colorScheme;
         final weeks = _weeksColumn(
@@ -97,6 +100,7 @@ class MonthCalendarView extends StatelessWidget {
                 child: MonthStatisticsPanel(
                   focusedMonth: focusedMonth,
                   stats: stats,
+                  schedules: schedules,
                 ),
               ),
             ],
@@ -146,6 +150,7 @@ class MonthCalendarView extends StatelessWidget {
                     onLongPress: onDateLongPress == null
                         ? null
                         : () => onDateLongPress!(date),
+                    onEventDropped: onMoveEventToDate,
                   );
                 }).toList(),
               ),

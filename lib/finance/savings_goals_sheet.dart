@@ -1,18 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import '../calendar/event_time_utils.dart';
-import '../calendar/widgets/chrome/almanac_mini_color_picker.dart';
+import '../calendar/widgets/forms/event_form_sections.dart';
 import 'savings_calculator.dart';
 import 'savings_goal_calendar_projection.dart';
 import 'savings_goal_types.dart';
 import '../core/localization/app_localizations.dart';
 import '../state/app_providers.dart';
+import '../core/ui/almanac_dialogs.dart';
 import '../core/ui/almanac_sheets.dart';
+import '../core/ui/almanac_scroll.dart';
 import '../core/theme/almanac_tokens.dart';
 import '../core/ui/almanac_buttons.dart';
+import '../core/ui/almanac_empty_state.dart';
 import '../core/ui/almanac_feedback.dart';
+import '../core/ui/almanac_form_panel.dart';
 
 part 'savings_goals_list.dart';
 part 'savings_goals_editor.dart';
@@ -23,9 +26,15 @@ class SavingsGoalsSheet extends ConsumerStatefulWidget {
   const SavingsGoalsSheet({
     super.key,
     this.placement = AlmanacSheetPlacement.top,
+    this.embedded = false,
+    this.onFormOpenChanged,
   });
 
   final AlmanacSheetPlacement placement;
+  final bool embedded;
+  final void Function(bool open, {required bool editing})? onFormOpenChanged;
+
+  static const addTileKey = ValueKey<String>('savings-goal-add');
 
   static Future<void> show(
     BuildContext context, {
@@ -36,6 +45,8 @@ class SavingsGoalsSheet extends ConsumerStatefulWidget {
       context: context,
       placement: placement,
       title: l10n.savingsGoalsTitle,
+      size: AlmanacPanelSize.cover,
+      scrollable: false,
       child: SavingsGoalsSheet(placement: placement),
     );
   }
@@ -54,6 +65,7 @@ class SavingsGoalsSheet extends ConsumerStatefulWidget {
     await showAlmanacSheet<void>(
       context: context,
       placement: placement,
+      size: AlmanacPanelSize.cover,
       title: existing == null
           ? l10n.newSavingsGoalTitle
           : l10n.editSavingsGoalTitle,
@@ -70,6 +82,11 @@ class SavingsGoalsSheet extends ConsumerStatefulWidget {
             monthlyLivingExpenses: result.monthlyLivingExpenses,
             savedAmount: result.savedAmount,
             colorValue: result.colorValue,
+            payRhythm: result.payRhythm,
+            payday1Day: result.payday1Day,
+            payday2Day: result.payday2Day,
+            advanceShare: result.advanceShare,
+            cushionMonths: result.cushionMonths,
             createdAt: existing?.createdAt ?? DateTime.now(),
           );
 
@@ -85,5 +102,5 @@ class SavingsGoalsSheet extends ConsumerStatefulWidget {
   }
 
   @override
-  ConsumerState<SavingsGoalsSheet> createState() => _SavingsGoalsSheetState();
+  ConsumerState<SavingsGoalsSheet> createState() => SavingsGoalsSheetState();
 }

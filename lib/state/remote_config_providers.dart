@@ -23,7 +23,6 @@ bool isRemoteSyncConfigured({
   required String activeProfileId,
   bool ydbConfigured = false,
 }) {
-  if (ydbConfigured) return true;
   if (!hasConfiguredServerUrl(
     config: config,
     platformConfigRepository: platformConfigRepository,
@@ -66,9 +65,6 @@ final hasConfiguredServerProvider = Provider<bool>((ref) {
 
 final hasWorkspaceBackendProvider = Provider<bool>((ref) {
   ref.watch(platformSettingsRevisionProvider);
-  if (ref.watch(localDataStoreProvider).ydbConnectionStore.isConfigured) {
-    return true;
-  }
   final profileId = ref.watch(activeProfileIdProvider);
   return hasConfiguredServerUrl(
     config: ref.watch(appConfigProvider),
@@ -85,9 +81,5 @@ final isRemoteSyncConfiguredProvider = Provider<bool>((ref) {
     config: ref.watch(appConfigProvider),
     platformConfigRepository: ref.watch(platformConfigRepositoryProvider),
     activeProfileId: profileId,
-    ydbConfigured: ref
-        .watch(localDataStoreProvider)
-        .ydbConnectionStore
-        .isConfigured,
   );
 });

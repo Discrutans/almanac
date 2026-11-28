@@ -70,4 +70,43 @@ void main() {
     expect(candidates.first.event.id, 'e0');
     expect(candidates.last.event.id, 'e63');
   });
+
+  test('collectUpcomingEventReminders uses local bell overlay', () {
+    final now = DateTime(2026, 6, 28, 12, 0);
+    final candidates = collectUpcomingEventReminders(
+      now: now,
+      events: [
+        _event(id: 'no-reminder', start: now.add(const Duration(hours: 2))),
+      ],
+      localBellMinutes: const {'no-reminder': 30},
+    );
+
+    expect(candidates, hasLength(1));
+    expect(candidates.single.event.id, 'no-reminder');
+    expect(
+      candidates.single.fireAt.toLocal(),
+      now.add(const Duration(hours: 2, minutes: -30)),
+    );
+  });
+
+  test('event reminder minutes win over local bell overlay', () {
+    final now = DateTime(2026, 6, 28, 12, 0);
+    final candidates = collectUpcomingEventReminders(
+      now: now,
+      events: [
+        _event(
+          id: 'author',
+          start: now.add(const Duration(hours: 2)),
+          reminderMinutesBefore: 15,
+        ),
+      ],
+      localBellMinutes: const {'author': 60},
+    );
+
+    expect(candidates, hasLength(1));
+    expect(
+      candidates.single.fireAt.toLocal(),
+      now.add(const Duration(hours: 2, minutes: -15)),
+    );
+  });
 }

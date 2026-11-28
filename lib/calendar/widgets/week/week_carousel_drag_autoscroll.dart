@@ -17,7 +17,7 @@ class WeekCarouselDragAutoScroller {
     this.onShiftWeek,
     this.canShiftToPreviousWeek,
     this.canShiftToNextWeek,
-    this.edgeZone = 56,
+    this.edgeZone = 48,
     this.maxSpeed = 14,
     this.weekShiftHoldDuration = const Duration(milliseconds: 280),
   });
@@ -70,13 +70,11 @@ class WeekCarouselDragAutoScroller {
     final height = box.size.height;
     final topInset = (timedTopInset?.call() ?? 0).clamp(0.0, height);
 
-    if (useHorizontal && onScrollBy != null) {
+    if (useHorizontal && (onScrollBy != null || onShiftWeek != null)) {
       if (local.dx < edgeZone) {
-        _horizontalDirection =
-            -((edgeZone - local.dx) / edgeZone).clamp(0.0, 1.0);
+        _horizontalDirection = -1;
       } else if (local.dx > width - edgeZone) {
-        _horizontalDirection =
-            ((local.dx - (width - edgeZone)) / edgeZone).clamp(0.0, 1.0);
+        _horizontalDirection = 1;
       } else {
         _horizontalDirection = 0;
         _edgeHoldStarted = null;
@@ -172,28 +170,37 @@ class WeekCarouselDragAutoScroller {
   }
 
   void _maybeShiftWeek() {
-    if (_horizontalDirection == 0) return;
+    if (_horizontalDirection == 0 || onShiftWeek == null) return;
     final controller = scrollController;
-    if (onShiftWeek == null || controller == null || !controller.hasClients) {
+    if (controller != null && controller.hasClients) {
+      final position = controller.position;
+      const epsilon = 2.0;
+      final atMin = position.pixels <= position.minScrollExtent + epsilon;
+      final atMax = position.pixels >= position.maxScrollExtent - epsilon;
+
+      if (_horizontalDirection < 0 && atMin) {
+        if (canShiftToPreviousWeek?.call() ?? true) {
+          _triggerWeekShift(nextWeek: false);
+        }
+      } else if (_horizontalDirection > 0 && atMax) {
+        if (canShiftToNextWeek?.call() ?? true) {
+          _triggerWeekShift(nextWeek: true);
+        }
+      } else {
+        _edgeHoldStarted = null;
+        _weekShiftTriggered = false;
+      }
       return;
     }
 
-    final position = controller.position;
-    const epsilon = 2.0;
-    final atMin = position.pixels <= position.minScrollExtent + epsilon;
-    final atMax = position.pixels >= position.maxScrollExtent - epsilon;
-
-    if (_horizontalDirection < 0 && atMin) {
+    if (_horizontalDirection < 0) {
       if (canShiftToPreviousWeek?.call() ?? true) {
         _triggerWeekShift(nextWeek: false);
       }
-    } else if (_horizontalDirection > 0 && atMax) {
+    } else if (_horizontalDirection > 0) {
       if (canShiftToNextWeek?.call() ?? true) {
         _triggerWeekShift(nextWeek: true);
       }
-    } else {
-      _edgeHoldStarted = null;
-      _weekShiftTriggered = false;
     }
   }
 

@@ -1,6 +1,9 @@
 part of 'savings_goals_sheet.dart';
 
 mixin _SavingsGoalsActions on ConsumerState<SavingsGoalsSheet> {
+  var _formOpen = false;
+  SavingsGoal? _formExisting;
+
   void _reload() {
     _normalizeStoredGoals();
     ref.read(savingsGoalsVersionProvider.notifier).state++;
@@ -17,11 +20,6 @@ mixin _SavingsGoalsActions on ConsumerState<SavingsGoalsSheet> {
         goal: goal.copyWith(colorValue: defaultSavingsGoalColorValue),
       );
     }
-  }
-
-  String _formatDate(BuildContext context, DateTime date) {
-    final locale = Localizations.localeOf(context).toString();
-    return DateFormat.yMMMd(locale).format(date);
   }
 
   Future<void> _deleteGoal(BuildContext context, SavingsGoal goal) async {
@@ -46,6 +44,18 @@ mixin _SavingsGoalsActions on ConsumerState<SavingsGoalsSheet> {
   }
 
   Future<void> _openForm(BuildContext context, {SavingsGoal? existing}) async {
+    if (widget.embedded) {
+      setState(() {
+        _formOpen = true;
+        _formExisting = existing;
+      });
+      final editing = existing != null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        widget.onFormOpenChanged?.call(true, editing: editing);
+      });
+      return;
+    }
     await SavingsGoalsSheet.openGoalForm(
       context,
       ref,
@@ -53,5 +63,48 @@ mixin _SavingsGoalsActions on ConsumerState<SavingsGoalsSheet> {
       placement: widget.placement,
     );
     _reload();
+  }
+
+  void _closeGoalForm() {
+    setState(() {
+      _formOpen = false;
+      _formExisting = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onFormOpenChanged?.call(false, editing: false);
+    });
+  }
+
+  Future<void> _persistGoal(
+    SavingsGoal? existing,
+    _SavingsGoalFormResult result,
+  ) {
+    final active = ref.read(activeProfileNotifierProvider);
+    final repo = ref.read(savingsGoalRepositoryProvider);
+    final goal = SavingsGoal(
+      id: existing?.id ?? 'goal-${DateTime.now().microsecondsSinceEpoch}',
+      profileId: active.id,
+      title: result.title,
+      targetAmount: result.targetAmount,
+      targetDate: result.targetDate,
+      note: result.note,
+      monthlyLivingExpenses: result.monthlyLivingExpenses,
+      savedAmount: result.savedAmount,
+      colorValue: result.colorValue,
+      payRhythm: result.payRhythm,
+      payday1Day: result.payday1Day,
+      payday2Day: result.payday2Day,
+      advanceShare: result.advanceShare,
+      cushionMonths: result.cushionMonths,
+      createdAt: existing?.createdAt ?? DateTime.now(),
+    );
+    if (existing == null) {
+      repo.add(goal);
+    } else {
+      repo.update(profileId: active.id, goal: goal);
+    }
+    ref.read(savingsGoalsVersionProvider.notifier).state++;
+    return Future.value();
   }
 }

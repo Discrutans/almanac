@@ -408,8 +408,8 @@ mixin _SessionStrings on _LocalizationStringsBase {
       ? 'Входящие заявки с сервера. Откройте «Рабочее пространство» и укажите Server URL.'
       : 'Server booking inbox. Open Workspace and set Server URL first.';
   String get inboxEmptyHint => isRu
-      ? 'Нет заметок без даты и заявок на подтверждение.'
-      : 'No unscheduled notes or pending booking requests.';
+      ? 'Нет заметок без даты и входящих событий.'
+      : 'No unscheduled notes or incoming events.';
   String inboxLoadFailed(String error) => isRu
       ? 'Не удалось загрузить заявки: $error'
       : 'Failed to load requests: $error';

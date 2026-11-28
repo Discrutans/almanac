@@ -1,6 +1,8 @@
+import 'package:almanac/calendar/widgets/chrome/create_hub_sheet.dart';
 import 'package:almanac/core/localization/app_localizations.dart';
 import 'package:almanac/core/ui/almanac_scroll.dart';
 import 'package:almanac/core/ui/almanac_sheets.dart';
+import 'package:almanac/data/profiles/profile_kind.dart';
 import 'package:almanac/platform/high_refresh_rate.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -26,6 +28,25 @@ void main() {
         PointerDeviceKind.stylus,
       }),
     );
+  });
+
+  testWidgets('sheet physics stays always-scrollable over platform physics', (
+    tester,
+  ) async {
+    late ScrollPhysics physics;
+    await tester.pumpWidget(
+      MaterialApp(
+        scrollBehavior: const AlmanacScrollBehavior(),
+        home: Builder(
+          builder: (context) {
+            physics = AlmanacScroll.sheetPhysics(context);
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    expect(physics, isA<AlwaysScrollableScrollPhysics>());
+    expect(physics.parent, isA<ClampingScrollPhysics>());
   });
 
   test('week carousel prefetch grows with column width', () {
@@ -76,6 +97,123 @@ void main() {
 
     await tester.drag(find.text('row 0'), const Offset(0, -120));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sheet FormHost uses CustomScrollView with list cacheExtent', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(400, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ru'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        scrollBehavior: const AlmanacScrollBehavior(),
+        home: const MediaQuery(
+          data: MediaQueryData(size: Size(400, 800)),
+          child: _ScrollSheetHarness(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final scroller = tester.widget<CustomScrollView>(
+      find.byType(CustomScrollView).first,
+    );
+    expect(scroller.cacheExtent, AlmanacScroll.listCacheExtent);
+    expect(scroller.clipBehavior, Clip.hardEdge);
+  });
+
+  testWidgets('keyboard insets do not shrink the sheet chrome', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ru'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        scrollBehavior: const AlmanacScrollBehavior(),
+        home: const MediaQuery(
+          data: MediaQueryData(size: Size(400, 800)),
+          child: _ScrollSheetHarness(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final titleBefore = tester.getRect(find.text('Scroll panel'));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+
+    final titleAfter = tester.getRect(find.text('Scroll panel'));
+    expect(titleAfter.top, closeTo(titleBefore.top, 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hug create hub does not overflow on a short desktop window', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 520));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ru'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        scrollBehavior: const AlmanacScrollBehavior(),
+        home: Builder(
+          builder: (context) {
+            return Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () {
+                    CreateHubSheet.show(
+                      context: context,
+                      access: const ProfileAccess(
+                        ProfileKind.booking,
+                        ProfileRole.owner,
+                      ),
+                    );
+                  },
+                  child: const Text('open-hub'),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open-hub'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Что создать?'), findsOneWidget);
+    expect(find.text('Событие'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

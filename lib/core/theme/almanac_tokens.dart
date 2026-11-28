@@ -261,6 +261,7 @@ abstract final class AlmanacFieldLayout {
     vertical: 14,
   );
   static const BorderRadius highlightRadius = AlmanacRadius.control;
+  static const BorderRadius dropdownMenu = AlmanacRadius.card;
 }
 
 /// Тени и elevation.
@@ -357,12 +358,12 @@ abstract final class AlmanacDecor {
     bool bordered = true,
   }) {
     return BoxDecoration(
-      color: scheme.surfaceContainerLow.withValues(alpha: 0.92),
+      color: scheme.surfaceContainerLow,
       borderRadius: borderRadius ?? AlmanacRadius.card,
       border: bordered
           ? Border.all(color: scheme.outlineVariant.withValues(alpha: 0.22))
           : null,
-      boxShadow: elevated ? AlmanacElevation.softShadow(scheme) : null,
+      boxShadow: elevated ? AlmanacElevation.subtleShadow(scheme) : null,
     );
   }
 }

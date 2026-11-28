@@ -9,6 +9,11 @@ class _SavingsGoalFormResult {
     required this.monthlyLivingExpenses,
     required this.savedAmount,
     required this.colorValue,
+    required this.payRhythm,
+    required this.payday1Day,
+    required this.payday2Day,
+    required this.advanceShare,
+    required this.cushionMonths,
   });
 
   final String title;
@@ -18,13 +23,26 @@ class _SavingsGoalFormResult {
   final double monthlyLivingExpenses;
   final double savedAmount;
   final int colorValue;
+  final SavingsPayRhythm payRhythm;
+  final int payday1Day;
+  final int payday2Day;
+  final double advanceShare;
+  final int cushionMonths;
 }
 
 class _SavingsGoalFormDialog extends StatefulWidget {
-  const _SavingsGoalFormDialog({this.existing, required this.onPersist});
+  const _SavingsGoalFormDialog({
+    super.key,
+    this.existing,
+    required this.onPersist,
+    this.embedded = false,
+    this.onClose,
+  });
 
   final SavingsGoal? existing;
   final Future<void> Function(_SavingsGoalFormResult result) onPersist;
+  final bool embedded;
+  final VoidCallback? onClose;
 
   @override
   State<_SavingsGoalFormDialog> createState() => _SavingsGoalFormDialogState();
@@ -36,10 +54,21 @@ class _SavingsGoalFormDialogState extends State<_SavingsGoalFormDialog> {
   late final TextEditingController _noteController;
   late final TextEditingController _livingController;
   late final TextEditingController _savedController;
+  late final TextEditingController _payday1Controller;
+  late final TextEditingController _payday2Controller;
+  late final TextEditingController _advanceShareController;
   late DateTime _targetDate;
   late int _colorValue;
+  late SavingsPayRhythm _payRhythm;
+  late int _cushionMonths;
+  late bool _showMoreOptions;
   String? _error;
   bool _isSaving = false;
+
+  static const _gap = AlmanacSpacing.xs;
+  static const _decimalKeyboard = TextInputType.numberWithOptions(
+    decimal: true,
+  );
 
   @override
   void initState() {
@@ -51,16 +80,37 @@ class _SavingsGoalFormDialogState extends State<_SavingsGoalFormDialog> {
     );
     _noteController = TextEditingController(text: existing?.note ?? '');
     _livingController = TextEditingController(
-      text: existing?.monthlyLivingExpenses == 0
+      text: existing == null || existing.monthlyLivingExpenses == 0
           ? ''
-          : existing?.monthlyLivingExpenses.toString(),
+          : existing.monthlyLivingExpenses.toString(),
     );
     _savedController = TextEditingController(
-      text: existing?.savedAmount == 0 ? '' : existing?.savedAmount.toString(),
+      text: existing == null || existing.savedAmount == 0
+          ? ''
+          : existing.savedAmount.toString(),
     );
+    _payRhythm = existing?.payRhythm ?? SavingsPayRhythm.advanceAndSalary;
+    _payday1Controller = TextEditingController(
+      text: '${existing?.payday1Day ?? defaultSavingsPayday1Day}',
+    );
+    _payday2Controller = TextEditingController(
+      text: '${existing?.payday2Day ?? defaultSavingsPayday2Day}',
+    );
+    final sharePercent =
+        ((existing?.advanceShare ?? defaultSavingsAdvanceShare) * 100).round();
+    _advanceShareController = TextEditingController(text: '$sharePercent');
+    _cushionMonths = existing?.cushionMonths ?? 3;
     _targetDate =
         existing?.targetDate ?? DateTime.now().add(const Duration(days: 180));
     _colorValue = existing?.effectiveColorValue ?? defaultSavingsGoalColorValue;
+    _showMoreOptions =
+        existing != null &&
+        (existing.monthlyLivingExpenses > 0 ||
+            existing.payRhythm != SavingsPayRhythm.monthly ||
+            existing.cushionMonths > 0 ||
+            existing.payday1Day != defaultSavingsPayday1Day ||
+            existing.payday2Day != defaultSavingsPayday2Day ||
+            (existing.advanceShare - defaultSavingsAdvanceShare).abs() > 0.001);
   }
 
   @override
@@ -70,33 +120,60 @@ class _SavingsGoalFormDialogState extends State<_SavingsGoalFormDialog> {
     _noteController.dispose();
     _livingController.dispose();
     _savedController.dispose();
+    _payday1Controller.dispose();
+    _payday2Controller.dispose();
+    _advanceShareController.dispose();
     super.dispose();
+  }
+
+  int get _payday1Day => clampSavingsPaydayDay(
+    int.tryParse(_payday1Controller.text) ?? defaultSavingsPayday1Day,
+  );
+
+  int get _payday2Day => clampSavingsPaydayDay(
+    int.tryParse(_payday2Controller.text) ?? defaultSavingsPayday2Day,
+  );
+
+  double get _advanceShare => clampSavingsAdvanceShare(
+    (double.tryParse(_advanceShareController.text.replaceAll(',', '.')) ??
+            defaultSavingsAdvanceShare * 100) /
+        100,
+  );
+
+  SavingsGoal _draftGoal() {
+    final amount =
+        double.tryParse(_amountController.text.replaceAll(',', '.')) ?? 0;
+    final living =
+        double.tryParse(_livingController.text.replaceAll(',', '.')) ?? 0;
+    final saved =
+        double.tryParse(_savedController.text.replaceAll(',', '.')) ?? 0;
+    return SavingsGoal(
+      id: 'preview',
+      profileId: 'preview',
+      title: _titleController.text.trim(),
+      targetAmount: amount,
+      targetDate: _targetDate,
+      note: _noteController.text.trim(),
+      monthlyLivingExpenses: living,
+      savedAmount: saved,
+      createdAt: DateTime.now(),
+      colorValue: _colorValue,
+      payRhythm: _payRhythm,
+      payday1Day: _payday1Day,
+      payday2Day: _payday2Day,
+      advanceShare: _advanceShare,
+      cushionMonths: _cushionMonths,
+    );
   }
 
   SavingsPlanSummary? get _preview {
     final amount = double.tryParse(_amountController.text.replaceAll(',', '.'));
     if (amount == null || amount <= 0) return null;
-
-    final living =
-        double.tryParse(_livingController.text.replaceAll(',', '.')) ?? 0;
-
-    return computeSavingsPlan(
-      goal: SavingsGoal(
-        id: 'preview',
-        profileId: 'preview',
-        title: _titleController.text.trim(),
-        targetAmount: amount,
-        targetDate: _targetDate,
-        note: _noteController.text.trim(),
-        monthlyLivingExpenses: living,
-        createdAt: DateTime.now(),
-        colorValue: _colorValue,
-      ),
-    );
+    return computeSavingsPlan(goal: _draftGoal());
   }
 
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
+    final picked = await showAlmanacDatePicker(
       context: context,
       initialDate: _targetDate,
       firstDate: DateTime.now(),
@@ -105,6 +182,8 @@ class _SavingsGoalFormDialogState extends State<_SavingsGoalFormDialog> {
     if (picked == null) return;
     setState(() => _targetDate = picked);
   }
+
+  Future<void> submit() => _submit();
 
   Future<void> _submit() async {
     if (_isSaving) return;
@@ -154,9 +233,19 @@ class _SavingsGoalFormDialogState extends State<_SavingsGoalFormDialog> {
           monthlyLivingExpenses: living,
           savedAmount: saved,
           colorValue: _colorValue,
+          payRhythm: _payRhythm,
+          payday1Day: _payday1Day,
+          payday2Day: _payday2Day,
+          advanceShare: _advanceShare,
+          cushionMonths: clampSavingsCushionMonths(_cushionMonths),
         ),
       );
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      if (widget.embedded) {
+        widget.onClose?.call();
+      } else {
+        Navigator.pop(context);
+      }
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -167,151 +256,290 @@ class _SavingsGoalFormDialogState extends State<_SavingsGoalFormDialog> {
     }
   }
 
+  Widget _formFields(AppLocalizations l10n) {
+    final muted = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    final preview = _preview;
+    final fields = <Widget>[
+      EventFormTextField(
+        controller: _titleController,
+        labelText: l10n.savingsGoalTitleLabel,
+        hintText: l10n.addEntryTitleHint,
+        autofocus: widget.existing == null,
+        onChanged: (_) => setState(() {}),
+      ),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: EventFormTextField(
+              controller: _savedController,
+              labelText: l10n.savingsGoalSavedLabel,
+              keyboardType: _decimalKeyboard,
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          const SizedBox(width: AlmanacSpacing.xs),
+          Expanded(
+            child: EventFormTextField(
+              controller: _amountController,
+              labelText: l10n.savingsGoalAmountLabel,
+              keyboardType: _decimalKeyboard,
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+        ],
+      ),
+      EventFormDateTimeRow(
+        dateLabel: l10n.savingsGoalDateLabel,
+        date: _targetDate,
+        onDateTap: _pickDate,
+      ),
+      EventFormTextField(
+        controller: _noteController,
+        labelText: l10n.savingsGoalNoteLabel,
+        hintText: l10n.savingsGoalNoteHint,
+        alignLabelWithHint: true,
+        minLines: 2,
+        maxLines: 4,
+      ),
+      EventColorSection(
+        compact: true,
+        color: Color(_colorValue),
+        onChanged: (color) => setState(() => _colorValue = color.toARGB32()),
+      ),
+      EventMoreOptionsButton(
+        expanded: _showMoreOptions,
+        onPressed: () => setState(() => _showMoreOptions = !_showMoreOptions),
+      ),
+      if (_showMoreOptions) ..._moreFields(l10n),
+      if (preview != null) ..._previewLines(l10n, preview, muted),
+      if (_error != null)
+        Text(
+          _error!,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+    ];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < fields.length; i++) ...[
+          if (i > 0) const SizedBox(height: _gap),
+          fields[i],
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _moreFields(AppLocalizations l10n) {
+    return [
+      EventFormTextField(
+        controller: _livingController,
+        labelText: l10n.savingsGoalLivingLabel,
+        helperText: l10n.savingsGoalLivingHint,
+        helperMaxLines: 3,
+        keyboardType: _decimalKeyboard,
+        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.,]'))],
+        onChanged: (_) => setState(() {}),
+      ),
+      EventFormDropdownField<SavingsPayRhythm>(
+        value: _payRhythm,
+        labelText: l10n.savingsPayRhythmField,
+        items: [
+          for (final rhythm in SavingsPayRhythm.values)
+            DropdownMenuItem(
+              value: rhythm,
+              child: Text(l10n.savingsPayRhythmLabel(rhythm)),
+            ),
+        ],
+        onChanged: (value) {
+          if (value == null) return;
+          setState(() => _payRhythm = value);
+        },
+      ),
+      if (_payRhythm == SavingsPayRhythm.monthly)
+        EventFormTextField(
+          controller: _payday1Controller,
+          labelText: l10n.savingsPaydayDayLabel,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          onChanged: (_) => setState(() {}),
+        )
+      else ...[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: EventFormTextField(
+                controller: _payday1Controller,
+                labelText: l10n.savingsAdvanceDayLabel,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            const SizedBox(width: AlmanacSpacing.xs),
+            Expanded(
+              child: EventFormTextField(
+                controller: _payday2Controller,
+                labelText: l10n.savingsSalaryDayLabel,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+          ],
+        ),
+        EventFormTextField(
+          controller: _advanceShareController,
+          labelText: l10n.savingsAdvanceShareLabel,
+          helperText: l10n.savingsAdvanceShareHint,
+          helperMaxLines: 2,
+          keyboardType: _decimalKeyboard,
+          onChanged: (_) => setState(() {}),
+        ),
+      ],
+      EventFormDropdownField<int>(
+        value: clampSavingsCushionMonths(_cushionMonths),
+        labelText: l10n.savingsCushionLabel,
+        items: [
+          DropdownMenuItem(value: 0, child: Text(l10n.savingsCushionNone)),
+          DropdownMenuItem(value: 3, child: Text(l10n.savingsCushionMonths(3))),
+          DropdownMenuItem(value: 6, child: Text(l10n.savingsCushionMonths(6))),
+        ],
+        onChanged: (value) {
+          if (value == null) return;
+          setState(() => _cushionMonths = value);
+        },
+      ),
+      Text(
+        l10n.savingsCushionHint,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _previewLines(
+    AppLocalizations l10n,
+    SavingsPlanSummary preview,
+    TextStyle? muted,
+  ) {
+    final lines = <Widget>[
+      Text(
+        preview.isOverdue
+            ? l10n.savingsGoalOverdueHint
+            : l10n.savingsGoalDaysLeft(preview.daysRemaining),
+        style: preview.isOverdue
+            ? Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.error,
+              )
+            : muted,
+      ),
+      Text(
+        l10n.savingsGoalRemaining(formatMoney(preview.remainingAmount)),
+        style: muted,
+      ),
+    ];
+    if (!preview.isOverdue &&
+        preview.remainingAmount > 0 &&
+        preview.remainingPaydays == 0) {
+      lines.add(
+        Text(
+          l10n.savingsGoalNoPaydayLeft,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ),
+      );
+    } else if (preview.remainingPaydays > 0) {
+      lines.add(
+        Text(
+          l10n.savingsGoalPaydaysLeft(preview.remainingPaydays),
+          style: muted,
+        ),
+      );
+    }
+    if (preview.advanceContribution > 0 || preview.salaryContribution > 0) {
+      lines.add(
+        Text(
+          l10n.savingsGoalAdvancePayment(
+            formatMoney(preview.advanceContribution),
+          ),
+          style: Theme.of(
+            context,
+          ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+      );
+      lines.add(
+        Text(
+          l10n.savingsGoalSalaryPayment(
+            formatMoney(preview.salaryContribution),
+          ),
+          style: Theme.of(
+            context,
+          ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+      );
+    } else {
+      lines.add(
+        Text(
+          l10n.savingsGoalMonthlyPayment(
+            formatMoney(preview.monthlySavingsNeeded),
+          ),
+          style: Theme.of(
+            context,
+          ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+      );
+    }
+    if (preview.cushionTarget > 0) {
+      lines.add(
+        Text(
+          preview.cushionGap > 0
+              ? l10n.savingsGoalCushionGap(
+                  formatMoney(preview.cushionTarget),
+                  formatMoney(preview.cushionGap),
+                )
+              : l10n.savingsGoalCushionMet(formatMoney(preview.cushionTarget)),
+          style: muted,
+        ),
+      );
+    }
+    if (preview.monthlyLivingExpenses > 0) {
+      lines.add(
+        Text(
+          l10n.savingsGoalMonthlyBudget(
+            formatMoney(preview.totalMonthlyBudget),
+            formatMoney(preview.monthlyLivingExpenses),
+          ),
+          style: muted,
+        ),
+      );
+    }
+    return lines;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final locale = Localizations.localeOf(context).toString();
-    final preview = _preview;
-    final scheme = Theme.of(context).colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TextField(
-          controller: _titleController,
-          decoration: InputDecoration(labelText: l10n.savingsGoalTitleLabel),
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        TextField(
-          controller: _savedController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(labelText: l10n.savingsGoalSavedLabel),
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        TextField(
-          controller: _amountController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(labelText: l10n.savingsGoalAmountLabel),
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        InkWell(
-          onTap: _pickDate,
-          borderRadius: AlmanacRadius.input,
-          child: InputDecorator(
-            decoration: InputDecoration(
-              labelText: l10n.savingsGoalDateLabel,
-              suffixIcon: const Icon(Icons.calendar_today_outlined),
-            ),
-            child: Text(DateFormat.yMMMd(locale).format(_targetDate)),
-          ),
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        Text(l10n.color, style: Theme.of(context).textTheme.labelLarge),
-        const SizedBox(height: AlmanacSpacing.xs),
-        AlmanacMiniColorPicker(
-          color: Color(_colorValue),
-          onChanged: (color) => setState(() => _colorValue = color.toARGB32()),
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        TextField(
-          controller: _noteController,
-          decoration: InputDecoration(
-            labelText: l10n.savingsGoalNoteLabel,
-            hintText: l10n.savingsGoalNoteHint,
-            alignLabelWithHint: true,
-          ),
-          minLines: 2,
-          maxLines: 4,
-        ),
-        const SizedBox(height: AlmanacSpacing.sm),
-        TextField(
-          controller: _livingController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-          ],
-          decoration: InputDecoration(
-            labelText: l10n.savingsGoalLivingLabel,
-            helperText: l10n.savingsGoalLivingHint,
-            helperMaxLines: 3,
-          ),
-          onChanged: (_) => setState(() {}),
-        ),
-        if (preview != null) ...[
-          const SizedBox(height: AlmanacSpacing.md),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(AlmanacSpacing.sm),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-              borderRadius: AlmanacRadius.control,
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.2),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  l10n.savingsGoalPreviewTitle,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: AlmanacSpacing.xs),
-                Text(
-                  preview.isOverdue
-                      ? l10n.savingsGoalOverdueHint
-                      : l10n.savingsGoalDaysLeft(preview.daysRemaining),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: preview.isOverdue ? scheme.error : null,
-                  ),
-                ),
-                const SizedBox(height: AlmanacSpacing.xxs),
-                Text(
-                  l10n.savingsGoalMonthlyPayment(
-                    formatMoney(preview.monthlySavingsNeeded),
-                  ),
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                if (preview.monthlyLivingExpenses > 0) ...[
-                  const SizedBox(height: AlmanacSpacing.xxs),
-                  Text(
-                    l10n.savingsGoalMonthlyBudget(
-                      formatMoney(preview.totalMonthlyBudget),
-                      formatMoney(preview.monthlyLivingExpenses),
-                    ),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-        if (_error != null) ...[
-          const SizedBox(height: AlmanacSpacing.sm),
-          Text(_error!, style: TextStyle(color: scheme.error)),
-        ],
-        const SizedBox(height: AlmanacSpacing.md),
-        AlmanacDialogActions(
-          children: [
-            TextButton(
-              onPressed: _isSaving ? null : () => Navigator.pop(context),
-              child: Text(l10n.cancel),
-            ),
-            AlmanacAsyncFilledButton(
-              label: l10n.save,
-              isLoading: _isSaving,
-              onPressed: _submit,
-            ),
-          ],
-        ),
-      ],
+    final panel = AlmanacFormPanel(
+      actions: widget.embedded ? null : AlmanacDoneButton(onPressed: _submit),
+      body: _formFields(l10n),
+    );
+    if (!widget.embedded) return panel;
+    return AlmanacSheetFormHost(
+      padding: const EdgeInsets.fromLTRB(
+        AlmanacSpacing.sm,
+        AlmanacSpacing.sm,
+        AlmanacSpacing.sm,
+        AlmanacSpacing.md,
+      ),
+      onScrollNotification: (_) => false,
+      child: panel,
     );
   }
 }

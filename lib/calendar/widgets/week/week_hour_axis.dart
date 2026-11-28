@@ -6,16 +6,44 @@ import '../../event_time_utils.dart';
 const double kWeekHourHeight = 72;
 const double kWeekHourHeightMin = 48;
 const double kWeekHourHeightMax = 140;
-const double kWeekHourGutterHeight = 10;
+const double kWeekHourGutterHeight = 6;
 const double kWeekHourLabelWidth = 54;
+
+/// Проверено 2026-11-04: не менять без явного запроса.
+/// Ширина оверлея `HH:00` слева в карусели — прижата к сетке.
+const double kWeekCarouselHourOverlayWidth = 48;
+
+/// Часовая строка чуть ниже полоски дат, чтобы меньше пустого места.
+const double kWeekHourHeightFromStrip = 0.78;
+
+/// Карусель резервирует колонку часов, чтобы текст событий не заходил под `HH:00`.
+const double kWeekCarouselHourLabelWidth = kWeekCarouselHourOverlayWidth;
 const double kWeekHourAllDayTileHeight = 28;
 const double kWeekHourAllDayGap = 2;
 const double kWeekHourMinEventHeight = 22;
 const double kWeekHourResizeHandleExtent = 40;
+
 /// Gap around each square hour cell (same for empty grid and event fill).
 const double kWeekHourCellInset = 2;
-/// Shared corner radius for empty hour cells and event fills.
+
+/// Reference corner radius (date badge [AlmanacRadius.sm] on a 46px cell).
 const double kWeekHourCellRadius = 8;
+
+/// Date-badge side used to scale hour-cell corners so small rows
+/// stay as rectangular as `пн 2`, not pill-shaped.
+const double kWeekHourCellRadiusRefSize = 46;
+
+/// Проверено 2026-11-03: не менять без явного запроса.
+/// Corner radius for a painted hour cell/chip of [minSide], matching
+/// how 8px looks on a 46px date badge.
+double weekHourCellRadiusFor(double minSide) {
+  final side = minSide.clamp(8.0, kWeekHourCellRadiusRefSize);
+  return (kWeekHourCellRadius * (side / kWeekHourCellRadiusRefSize)).clamp(
+    3.0,
+    kWeekHourCellRadius,
+  );
+}
+
 const double kWeekHourLabelRightPad = 4;
 const double kWeekResizeHandleSize = 18;
 const int kWeekEmptyRangeStartHour = 8;
@@ -34,12 +62,13 @@ int clampWeekHourPadding(int value) =>
 int clampWeekHourZoomLevel(int level) =>
     level.clamp(kWeekHourZoomLevelMin, kWeekHourZoomLevelMax);
 
-/// Hour height from date-strip height × zoom level (1 / 2 / 3).
+/// Проверено 2026-11-03: не менять без явного запроса.
+/// Hour height from date-strip height × zoom level (1 / 2).
 double weekHourHeightForZoom(double stripHeight, int level) {
   final strip = stripHeight.isFinite && stripHeight > 0
       ? stripHeight
       : kWeekHourHeight;
-  return strip * clampWeekHourZoomLevel(level);
+  return strip * kWeekHourHeightFromStrip * clampWeekHourZoomLevel(level);
 }
 
 /// Nearest zoom level for [hourHeight] given [stripHeight].
@@ -121,10 +150,7 @@ class WeekHourAxis {
     final occupied = occupiedHourSlots(events);
     if (extraRangeStartMinutes != null && extraRangeEndMinutes != null) {
       occupied.addAll(
-        hoursCoveredByMinuteRange(
-          extraRangeStartMinutes,
-          extraRangeEndMinutes,
-        ),
+        hoursCoveredByMinuteRange(extraRangeStartMinutes, extraRangeEndMinutes),
       );
     }
     final visible = expanded || !hideEmptyHours
@@ -274,19 +300,35 @@ Set<int> occupiedHourSlots(Iterable<AppEvent> events) {
   final hours = <int>{};
   for (final event in list) {
     if (!event.isTimed) continue;
-    final start = eventStartMinutesOfDay(event);
-    final end = eventDisplayEndMinutesOfDay(event);
-    final firstHour = start ~/ 60;
-    final lastHour = end <= start ? firstHour : ((end - 1) ~/ 60).clamp(0, 23);
-    // Empty shift (no nested tasks): only keep boundary hours so the axis
-    // compresses 08…17 into 08 + 17 with a gutter between.
-    if (event.isFromWorkSchedule && !parentsWithChildren.contains(event.id)) {
-      hours.add(firstHour.clamp(0, 23));
-      hours.add(lastHour);
-      continue;
-    }
-    for (var hour = firstHour; hour <= lastHour && hour <= 23; hour++) {
-      hours.add(hour);
+    final emptyShift =
+        event.isFromWorkSchedule && !parentsWithChildren.contains(event.id);
+    final startLocal = event.start.toLocal();
+    final startDay = DateTime(
+      startLocal.year,
+      startLocal.month,
+      startLocal.day,
+    );
+    final lastDay = timedEventLastOccupiedDay(event);
+    var day = startDay;
+    while (!day.isAfter(lastDay)) {
+      for (final segment in eventTimedSegmentsOnDay(event, day)) {
+        final start = segment.start;
+        final end = segment.end;
+        final firstHour = start ~/ 60;
+        final lastHour = end <= start
+            ? firstHour
+            : ((end - 1) ~/ 60).clamp(0, 23);
+        if (emptyShift) {
+          hours.add(firstHour.clamp(0, 23));
+          hours.add(lastHour);
+        } else {
+          for (var hour = firstHour; hour <= lastHour && hour <= 23; hour++) {
+            hours.add(hour);
+          }
+        }
+      }
+      if (day == lastDay) break;
+      day = day.add(const Duration(days: 1));
     }
   }
   return hours;
@@ -296,12 +338,10 @@ Set<int> occupiedHourSlots(Iterable<AppEvent> events) {
 Set<int> hoursCoveredByMinuteRange(int startMinutes, int endMinutes) {
   final start = startMinutes.clamp(0, 24 * 60);
   final end = endMinutes.clamp(0, 24 * 60);
-  if (end <= start) return { (start ~/ 60).clamp(0, 23) };
+  if (end <= start) return {(start ~/ 60).clamp(0, 23)};
   final firstHour = start ~/ 60;
   final lastHour = ((end - 1) ~/ 60).clamp(0, 23);
-  return {
-    for (var hour = firstHour; hour <= lastHour; hour++) hour,
-  };
+  return {for (var hour = firstHour; hour <= lastHour; hour++) hour};
 }
 
 Set<int> visibleHourSlots(
@@ -443,10 +483,7 @@ List<WeekHourSegment> weekAllDayHostSegments({
     visibleHours: visible,
     occupiedHours: occupiedHours,
   );
-  final leading = weekLeadingExtraHourSegments(
-    axis: axis,
-    extraHours: extra,
-  );
+  final leading = weekLeadingExtraHourSegments(axis: axis, extraHours: extra);
   if (leading.isNotEmpty) {
     return leading.take(reserveCount).toList(growable: false);
   }

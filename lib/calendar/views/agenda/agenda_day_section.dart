@@ -43,13 +43,29 @@ mixin _AgendaDaySectionBuilder
         padding: EdgeInsets.fromLTRB(horizontal, top, horizontal, 0),
         sliver: SliverToBoxAdapter(
           child: RepaintBoundary(
-            child: _AgendaDayHeader(
-              key: _headerKeyFor(date),
-              date: date,
-              selected: isSameCalendarDay(date, widget.selectedDate),
-              eventCount: eventCount,
-              collapsed: collapsed,
-              onToggle: () => _toggleDayCollapsed(date, daysWithEvents),
+            child: DragTarget<AppEvent>(
+              onWillAcceptWithDetails: (details) {
+                return widget.onMoveToDate != null &&
+                    details.data.capabilities.canDragInWeekView &&
+                    !isSameCalendarDay(details.data.start, date);
+              },
+              onAcceptWithDetails: (details) {
+                widget.onMoveToDate?.call(details.data, date);
+              },
+              builder: (context, candidate, rejected) {
+                return _AgendaDayHeader(
+                  key: _headerKeyFor(date),
+                  date: date,
+                  selected: isSameCalendarDay(date, widget.selectedDate),
+                  eventCount: eventCount,
+                  collapsed: collapsed,
+                  dropHighlight: candidate.isNotEmpty,
+                  onToggle: () => _toggleDayCollapsed(date, daysWithEvents),
+                  onLongPress: widget.onDateLongPress == null
+                      ? null
+                      : () => widget.onDateLongPress!(date),
+                );
+              },
             ),
           ),
         ),
@@ -104,24 +120,10 @@ mixin _AgendaDaySectionBuilder
                   bottom: eventIndex < events.length - 1 ? 6 : 0,
                 ),
                 child: RepaintBoundary(
-                  child: EventListItem(
-                    key: ValueKey(
-                      'agenda-${date.toIso8601String()}-${events[eventIndex].id}',
-                    ),
+                  child: _agendaEventCard(
+                    context,
+                    date: date,
                     event: events[eventIndex],
-                    activeProfileId: widget.activeProfileId,
-                    profileLabel: _profileLabelFor(context, events[eventIndex]),
-                    compactActions: true,
-                    dense: true,
-                    tapOpensEditor: true,
-                    enableSwipe: false,
-                    checklistsAlwaysExpanded: true,
-                    onEditEvent: widget.onEditEvent,
-                    onViewEvent: widget.onViewEvent,
-                    onDeleteEvent: widget.onDeleteEvent,
-                    onEventUpdated: widget.onEventUpdated,
-                    onShiftQuickAction: widget.onShiftQuickAction,
-                    onMoveToDate: widget.onMoveToDate,
                   ),
                 ),
               );
@@ -136,6 +138,45 @@ mixin _AgendaDaySectionBuilder
 
     return slivers;
   }
+
+  Widget _agendaEventCard(
+    BuildContext context, {
+    required DateTime date,
+    required AppEvent event,
+  }) {
+    final card = EventListItem(
+      key: ValueKey('agenda-${date.toIso8601String()}-${event.id}'),
+      event: event,
+      activeProfileId: widget.activeProfileId,
+      profileLabel: _profileLabelFor(context, event),
+      compactActions: true,
+      dense: true,
+      tapOpensEditor: false,
+      enableSwipe: widget.onEventUpdated != null,
+      checklistsAlwaysExpanded: true,
+      onEditEvent: widget.onEditEvent,
+      onViewEvent: widget.onViewEvent,
+      onDeleteEvent: widget.onDeleteEvent,
+      onEventUpdated: widget.onEventUpdated,
+      onShiftQuickAction: widget.onShiftQuickAction,
+      onMoveToDate: widget.onMoveToDate,
+    );
+    if (widget.onMoveToDate == null || !event.capabilities.canDragInWeekView) {
+      return card;
+    }
+    return LongPressDraggable<AppEvent>(
+      data: event,
+      feedback: Material(
+        elevation: 8,
+        borderRadius: AlmanacRadius.card,
+        child: Padding(
+          padding: const EdgeInsets.all(AlmanacSpacing.sm),
+          child: Text(event.title),
+        ),
+      ),
+      child: card,
+    );
+  }
 }
 
 class _AgendaDayHeader extends StatelessWidget {
@@ -146,6 +187,8 @@ class _AgendaDayHeader extends StatelessWidget {
     required this.eventCount,
     required this.collapsed,
     required this.onToggle,
+    this.onLongPress,
+    this.dropHighlight = false,
   });
 
   final DateTime date;
@@ -153,6 +196,8 @@ class _AgendaDayHeader extends StatelessWidget {
   final int eventCount;
   final bool collapsed;
   final VoidCallback onToggle;
+  final VoidCallback? onLongPress;
+  final bool dropHighlight;
 
   @override
   Widget build(BuildContext context) {
@@ -165,9 +210,12 @@ class _AgendaDayHeader extends StatelessWidget {
       button: true,
       label: collapsed ? l10n.agendaExpandDay : l10n.agendaCollapseDay,
       child: Material(
-        color: Colors.transparent,
+        color: dropHighlight
+            ? highlight.accentEnd.withValues(alpha: 0.12)
+            : Colors.transparent,
         child: InkWell(
           onTap: onToggle,
+          onLongPress: onLongPress,
           borderRadius: AlmanacRadius.control,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: AlmanacSpacing.xxs),

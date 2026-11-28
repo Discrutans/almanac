@@ -3,12 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:app_links/app_links.dart';
 import '../../calendar/calendar_screen.dart';
-import '../../sessions/session_page.dart';
-import '../../state/guest_session_providers.dart';
-import '../../state/profile_providers.dart';
-import '../../state/core_providers.dart';
-import '../../core/localization/app_localizations.dart';
-import '../../platform/ydb/ydb_invite.dart';
+import '../../cloud/space_invite.dart';
+import '../../profiles/group_plan_sheet.dart';
+import '../../profiles/shared_place_guide.dart';
 import 'deep_link.dart';
 
 /// Роутер создаётся один раз — без лишних rebuild MaterialApp.
@@ -21,46 +18,25 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const CalendarScreen(),
       ),
       GoRoute(
-        path: '/session/:token',
-        name: 'session',
-        builder: (context, state) {
-          final token = state.pathParameters['token'] ?? '';
-          final slotId = state.uri.queryParameters['slot'];
-          return SessionPage(
-            token: token,
-            initialSlotId: slotId == null || slotId.isEmpty ? null : slotId,
-          );
-        },
-      ),
-      GoRoute(
         path: '/join/:token',
         name: 'join',
-        redirect: (context, state) {
-          final token = state.pathParameters['token'];
-          return token == null ? null : '/session/$token';
-        },
+        redirect: (context, state) => '/',
       ),
       GoRoute(
         path: '/book/:token',
         name: 'booking_public',
-        redirect: (context, state) {
-          final token = state.pathParameters['token'];
-          return token == null ? null : '/session/$token';
-        },
+        redirect: (context, state) => '/',
       ),
       GoRoute(
         path: '/plan/:token',
         name: 'group_plan_public',
-        redirect: (context, state) {
-          final token = state.pathParameters['token'];
-          return token == null ? null : '/session/$token';
-        },
+        redirect: (context, state) => '/',
       ),
     ],
   );
 });
 
-/// Listens for incoming deep links and navigates into session routes.
+/// Listens for incoming deep links and navigates into SpaceCloud routes.
 class DeepLinkListener extends ConsumerStatefulWidget {
   const DeepLinkListener({super.key, required this.child});
 
@@ -87,55 +63,54 @@ class _DeepLinkListenerState extends ConsumerState<DeepLinkListener> {
     }
   }
 
+  void _openOnCalendar(void Function(BuildContext context) open) {
+    ref.read(appRouterProvider).go('/');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final context = ref
+          .read(appRouterProvider)
+          .routerDelegate
+          .navigatorKey
+          .currentContext;
+      if (context != null && context.mounted) open(context);
+    });
+  }
+
   void _handleUri(Uri uri) {
-    final ydbInvite = parseYdbInvite(uri);
-    if (ydbInvite != null) {
-      final l10n = AppLocalizations.forLocale(AppLocalizations.fallback);
-      ref
-          .read(contextProfilesProvider.notifier)
-          .joinYdb(
-            name: ydbInvite.name ?? l10n.joinSharedProfile,
-            invite: ydbInvite,
-          )
-          .then((_) {
-            ref.read(platformSettingsRevisionProvider.notifier).state++;
-            ref.read(appRouterProvider).go('/');
-          })
-          .catchError((_) {
-            ref.read(appRouterProvider).go('/');
-          });
+    final spaceInvite = parseSpaceInvite(uri);
+    if (spaceInvite != null) {
+      _openOnCalendar(
+        (context) => SharedPlaceGuide.show(
+          context,
+          role: SharedPlaceRole.join,
+          invite: spaceInvite,
+        ),
+      );
       return;
     }
 
-    final invite = parseWorkspaceInvite(uri);
-    if (invite != null) {
-      final l10n = AppLocalizations.forLocale(AppLocalizations.fallback);
-      try {
-        ref
-            .read(contextProfilesProvider.notifier)
-            .joinShared(
-              name: invite.name ?? l10n.joinSharedProfile,
-              profileId: invite.profileId,
-              kind: invite.kind,
-              serverBaseUrl: invite.serverOrigin,
-              apiKey: invite.apiKey,
-            );
-        ref.read(platformSettingsRevisionProvider.notifier).state++;
-      } catch (_) {
-        // Already joined or invalid — still open calendar.
-      }
-      ref.read(appRouterProvider).go('/');
+    final bookInvite = parseBookSpaceInvite(uri);
+    if (bookInvite != null) {
+      _openOnCalendar(
+        (context) => SharedPlaceGuide.show(
+          context,
+          role: SharedPlaceRole.join,
+          invite: bookInvite,
+        ),
+      );
+      return;
+    }
+
+    final planToken = parseGroupPlanToken(uri);
+    if (planToken != null) {
+      _openOnCalendar(
+        (context) => GroupPlanVoteSheet.show(context, token: planToken),
+      );
       return;
     }
 
     final link = parseSessionDeepLink(uri);
     if (link == null) return;
-
-    if (link.serverOrigin != null && link.serverOrigin!.isNotEmpty) {
-      ref.read(guestSessionServerProvider.notifier).state = link.serverOrigin;
-    }
-
-    ref.read(appRouterProvider).go('/session/${link.token}');
+    ref.read(appRouterProvider).go('/');
   }
 
   @override

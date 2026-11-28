@@ -20,6 +20,81 @@ class ChecklistTreeEntry {
   final String? parentTitle;
 }
 
+/// Переставляет пункты одного уровня. [newIndex] — как у ReorderableListView.
+List<ChecklistItem> reorderChecklistSiblings({
+  required List<ChecklistItem> items,
+  String? parentId,
+  required int oldIndex,
+  required int newIndex,
+  bool Function(ChecklistItem item)? isHidden,
+}) {
+  if (parentId == null) {
+    return _reorderSiblingList(
+      items,
+      oldIndex: oldIndex,
+      newIndex: newIndex,
+      isHidden: isHidden,
+    );
+  }
+  return [
+    for (final item in items)
+      if (item.id == parentId)
+        item.copyWith(
+          children: _reorderSiblingList(
+            item.children,
+            oldIndex: oldIndex,
+            newIndex: newIndex,
+            isHidden: isHidden,
+          ),
+        )
+      else
+        item.copyWith(
+          children: reorderChecklistSiblings(
+            items: item.children,
+            parentId: parentId,
+            oldIndex: oldIndex,
+            newIndex: newIndex,
+            isHidden: isHidden,
+          ),
+        ),
+  ];
+}
+
+List<ChecklistItem> _reorderSiblingList(
+  List<ChecklistItem> items, {
+  required int oldIndex,
+  required int newIndex,
+  bool Function(ChecklistItem item)? isHidden,
+}) {
+  var dest = newIndex;
+  if (dest > oldIndex) dest -= 1;
+  if (isHidden == null) {
+    if (oldIndex < 0 || oldIndex >= items.length) return items;
+    dest = dest.clamp(0, items.length - 1);
+    if (dest == oldIndex) return items;
+    final copy = [...items];
+    final item = copy.removeAt(oldIndex);
+    copy.insert(dest, item);
+    return copy;
+  }
+  final visible = [
+    for (final item in items)
+      if (!isHidden(item)) item,
+  ];
+  if (oldIndex < 0 || oldIndex >= visible.length) return items;
+  dest = dest.clamp(0, visible.length);
+  if (dest > visible.length) dest = visible.length;
+  if (dest == oldIndex) return items;
+  final moving = visible.removeAt(oldIndex);
+  dest = dest.clamp(0, visible.length);
+  visible.insert(dest, moving);
+  final queue = [...visible];
+  return [
+    for (final item in items)
+      if (isHidden(item)) item else queue.removeAt(0),
+  ];
+}
+
 List<ChecklistTreeEntry> flattenChecklistTree(
   List<ChecklistItem> items, {
   int depth = 0,
@@ -276,6 +351,8 @@ class ChecklistListItemTile extends StatelessWidget {
                 ),
               ),
             ),
+            if (item.quantity != null && item.quantity! > 0)
+              _ChecklistQuantityMark(value: item.quantity!),
           ],
         ),
       );
@@ -337,7 +414,29 @@ class ChecklistListItemTile extends StatelessWidget {
                 ),
               ),
             ),
+            if (item.quantity != null && item.quantity! > 0)
+              _ChecklistQuantityMark(value: item.quantity!),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChecklistQuantityMark extends StatelessWidget {
+  const _ChecklistQuantityMark({required this.value});
+
+  final int value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: AlmanacSpacing.xs),
+      child: Text(
+        '× $value',
+        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+          fontWeight: FontWeight.w800,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );

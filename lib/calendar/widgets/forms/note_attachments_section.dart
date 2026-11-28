@@ -1,11 +1,12 @@
-import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:open_filex/open_filex.dart';
 import '../../../data/attachments/attachment_storage.dart';
+import '../../../core/io/almanac_local_image.dart';
+import '../../../core/io/almanac_open_local_file.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/almanac_tokens.dart';
+import '../../../core/ui/almanac_sheets.dart';
 import '../../note_attachment.dart';
 
 /// Секция вложений для формы заметки.
@@ -98,16 +99,18 @@ class NoteAttachmentsSection extends StatelessWidget {
   ) async {
     if (attachment.isImage) {
       if (!context.mounted) return;
-      await showDialog<void>(
+      await showAlmanacSheet<void>(
         context: context,
-        builder: (context) => _AttachmentImageDialog(attachment: attachment),
+        title: attachment.fileName,
+        size: AlmanacPanelSize.expanded,
+        child: _AttachmentImageDialog(attachment: attachment),
       );
       return;
     }
 
-    final file = await AttachmentStorage.resolveFile(attachment);
-    final result = await OpenFilex.open(file.path);
-    if (result.type != ResultType.done && context.mounted) {
+    final path = await AttachmentStorage.resolvePath(attachment);
+    final opened = await AlmanacOpenLocalFile.open(path);
+    if (!opened && context.mounted) {
       onError?.call(AppLocalizations.of(context).openAttachmentError);
     }
   }
@@ -198,16 +201,17 @@ class _AttachmentTile extends StatelessWidget {
               width: attachment.isImage ? 72 : 120,
               height: 72,
               child: attachment.isImage
-                  ? FutureBuilder<File>(
-                      future: AttachmentStorage.resolveFile(attachment),
+                  ? FutureBuilder<String>(
+                      future: AttachmentStorage.resolvePath(attachment),
                       builder: (context, snapshot) {
-                        if (!snapshot.hasData || !snapshot.data!.existsSync()) {
+                        final path = snapshot.data;
+                        if (path == null || path.isEmpty) {
                           return const Center(
                             child: Icon(Icons.image_not_supported_outlined),
                           );
                         }
-                        return Image.file(
-                          snapshot.data!,
+                        return AlmanacLocalImage(
+                          path: path,
                           fit: BoxFit.cover,
                           cacheWidth: 144,
                           cacheHeight: 144,
@@ -240,13 +244,15 @@ class _AttachmentTile extends StatelessWidget {
         ),
         if (onRemove != null)
           Positioned(
-            top: -8,
-            right: -8,
-            child: IconButton.filledTonal(
-              visualDensity: VisualDensity.compact,
-              iconSize: 16,
-              onPressed: onRemove,
-              icon: const Icon(Icons.close_rounded),
+            top: -4,
+            right: -4,
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: IconButton.filledTonal(
+                onPressed: onRemove,
+                icon: const Icon(Icons.close_rounded),
+              ),
             ),
           ),
       ],
@@ -261,27 +267,25 @@ class _AttachmentImageDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      insetPadding: const EdgeInsets.all(AlmanacSpacing.md),
-      child: FutureBuilder<File>(
-        future: AttachmentStorage.resolveFile(attachment),
-        builder: (context, snapshot) {
-          if (!snapshot.hasData || !snapshot.data!.existsSync()) {
-            return const SizedBox(
-              width: 240,
-              height: 240,
-              child: Center(child: CircularProgressIndicator()),
-            );
-          }
-          return InteractiveViewer(
-            child: Image.file(
-              snapshot.data!,
-              cacheWidth: 1200,
-              filterQuality: FilterQuality.medium,
-            ),
+    return FutureBuilder<String>(
+      future: AttachmentStorage.resolvePath(attachment),
+      builder: (context, snapshot) {
+        final path = snapshot.data;
+        if (path == null || path.isEmpty) {
+          return const SizedBox(
+            width: 240,
+            height: 240,
+            child: Center(child: CircularProgressIndicator()),
           );
-        },
-      ),
+        }
+        return InteractiveViewer(
+          child: AlmanacLocalImage(
+            path: path,
+            cacheWidth: 1200,
+            filterQuality: FilterQuality.medium,
+          ),
+        );
+      },
     );
   }
 }

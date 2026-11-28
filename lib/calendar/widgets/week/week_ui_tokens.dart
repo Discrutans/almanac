@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'week_hour_axis.dart';
 
+/// Проверено 2026-11-03: не менять без явного запроса.
 /// Visual / interaction tokens for week grid (carousel + wide).
 abstract final class WeekUiTokens {
   /// Ghost lanes outside the selected week (carousel).
@@ -9,6 +10,9 @@ abstract final class WeekUiTokens {
 
   /// Source tile while dragging (`childWhenDragging`).
   static const double draggingSourceOpacity = 0.24;
+
+  /// Lifted Overlay card while dragging.
+  static const double draggingLiftOpacity = 0.8;
 
   /// Selection frame while its body is being dragged.
   static const double frameDraggingOpacity = 0.28;
@@ -58,7 +62,7 @@ class WeekTimedScrollLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: scrollController,
-      builder: (context, _) {
+      builder: (context, layerChild) {
         final offset = scrollController.hasClients
             ? scrollController.offset
             : 0.0;
@@ -76,12 +80,13 @@ class WeekTimedScrollLayer extends StatelessWidget {
               child: SizedBox(
                 height: bodyHeight,
                 width: double.infinity,
-                child: child,
+                child: layerChild,
               ),
             ),
           ),
         );
       },
+      child: child,
     );
   }
 }

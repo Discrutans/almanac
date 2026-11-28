@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../data/events/recurrence_engine.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/theme/almanac_tokens.dart';
+import '../../../core/ui/almanac_buttons.dart';
 import '../../../core/ui/almanac_form_panel.dart';
+import '../../../core/ui/almanac_link_text.dart';
 import '../../../core/ui/almanac_sheets.dart';
 import '../../../pomodoro/pomodoro_live_indicator.dart';
 import '../../../pomodoro/pomodoro_timer_sheet.dart';
@@ -12,7 +15,7 @@ import '../../calendar_entry_capabilities.dart';
 import '../../calendar_types.dart';
 import '../../event_display_info.dart';
 import '../../event_profile_visual.dart';
-import '../forms/checklist_tree.dart';
+import '../forms/checklist_view.dart';
 import '../forms/edit_event_dialog.dart';
 import '../forms/note_attachments_section.dart';
 
@@ -39,6 +42,9 @@ class EventPreviewSheet extends StatefulWidget {
     this.releaseEditLock,
     this.actionLabel,
     this.onAction,
+    this.embedded = false,
+    this.onClose,
+    this.onEditingChanged,
   });
 
   final AppEvent event;
@@ -60,6 +66,9 @@ class EventPreviewSheet extends StatefulWidget {
   final Future<void> Function()? releaseEditLock;
   final String? actionLabel;
   final Future<void> Function()? onAction;
+  final bool embedded;
+  final VoidCallback? onClose;
+  final ValueChanged<bool>? onEditingChanged;
 
   static Future<void> show({
     required BuildContext context,
@@ -82,13 +91,15 @@ class EventPreviewSheet extends StatefulWidget {
     Future<void> Function()? releaseEditLock,
     String? actionLabel,
     Future<void> Function()? onAction,
+    AlmanacPanelSize size = AlmanacPanelSize.expanded,
+    bool compactWidth = true,
   }) {
     final l10n = AppLocalizations.of(context);
     return showAlmanacSheet<void>(
       context: context,
       title: l10n.viewEntryTitleForKind(event.kind),
-      size: AlmanacPanelSize.cover,
-      useSafeArea: false,
+      size: size,
+      compactWidth: compactWidth,
       child: EventPreviewSheet(
         event: event,
         activeProfileId: activeProfileId,
@@ -114,20 +125,24 @@ class EventPreviewSheet extends StatefulWidget {
   }
 
   @override
-  State<EventPreviewSheet> createState() => _EventPreviewSheetState();
+  State<EventPreviewSheet> createState() => EventPreviewSheetState();
 }
 
-class _EventPreviewSheetState extends State<EventPreviewSheet> {
+class EventPreviewSheetState extends State<EventPreviewSheet> {
+  final _editKey = GlobalKey<EditEventDialogState>();
   late var _editing =
       widget.startInEdit &&
       widget.acquireEditLock == null &&
       !widget.event.isSavingsGoal;
   var _openingEditor = false;
   String? _lockMessage;
+  late AppEvent _event;
+  final _noteAppendController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
+    _event = widget.event;
     if (widget.startInEdit && widget.event.isSavingsGoal) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_beginEdit());
@@ -144,12 +159,41 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
   }
 
   @override
+  void didUpdateWidget(covariant EventPreviewSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.event != widget.event) {
+      _event = widget.event;
+    }
+  }
+
+  @override
   void dispose() {
+    _noteAppendController.dispose();
     final release = widget.releaseEditLock;
     if (release != null) {
       unawaited(release());
     }
     super.dispose();
+  }
+
+  Future<void> beginEdit() => _beginEdit();
+
+  Future<void> cancelEdit() => _leaveEditor();
+
+  Future<void> submit() async {
+    if (_editing) {
+      await _editKey.currentState?.submit();
+      return;
+    }
+    _dismiss();
+  }
+
+  void _dismiss() {
+    if (widget.embedded) {
+      widget.onClose?.call();
+      return;
+    }
+    Navigator.of(context).pop();
   }
 
   void _openEditor() {
@@ -161,7 +205,7 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
     if (widget.event.isSavingsGoal) {
       final openSavings = widget.onEditSavings;
       if (openSavings == null) return;
-      Navigator.of(context).pop();
+      _dismiss();
       openSavings();
       return;
     }
@@ -183,41 +227,76 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
       _lockMessage = null;
       _editing = true;
     });
+    widget.onEditingChanged?.call(true);
   }
 
   Future<void> _leaveEditor() async {
     await widget.releaseEditLock?.call();
     if (!mounted) return;
     setState(() => _editing = false);
+    widget.onEditingChanged?.call(false);
   }
 
   Future<void> _duplicate() async {
     final duplicate = widget.onDuplicate;
     if (duplicate == null) return;
-    final event = widget.event;
-    Navigator.of(context).pop();
+    final event = _event;
+    _dismiss();
     await duplicate(event);
+  }
+
+  void _commit(AppEvent updated) {
+    setState(() => _event = updated);
+    widget.onEventUpdated?.call(updated);
+  }
+
+  Future<void> _deleteFromMenu() async {
+    final delete = widget.onDelete;
+    if (delete == null) return;
+    final event = _event;
+    _dismiss();
+    await delete(event);
   }
 
   @override
   Widget build(BuildContext context) {
+    final Widget child;
     if (_editing && widget.onSave != null) {
-      return EditEventDialog(
-        event: widget.event,
+      child = EditEventDialog(
+        key: _editKey,
+        event: _event,
         existingEvents: widget.existingEvents,
-        onSave: widget.onSave!,
+        onSave:
+            (event, {recurrenceScope = RecurrenceEditScope.wholeSeries}) async {
+              await widget.onSave!(event, recurrenceScope: recurrenceScope);
+              if (mounted) setState(() => _event = event);
+            },
         onDelete: widget.onDelete,
         onRevertOverride: widget.onRevertOverride,
         allowDelete: widget.allowDelete,
         allowRevertOverride: widget.allowRevertOverride,
         onCancel: () => unawaited(_leaveEditor()),
+        onDismiss: widget.embedded ? widget.onClose : null,
+        embedded: widget.embedded,
       );
+    } else {
+      child = _buildPreview(context);
     }
-    return _buildPreview(context);
+    if (!widget.embedded) return child;
+    return AlmanacSheetFormHost(
+      padding: const EdgeInsets.fromLTRB(
+        AlmanacSpacing.sm,
+        AlmanacSpacing.sm,
+        AlmanacSpacing.sm,
+        AlmanacSpacing.md,
+      ),
+      onScrollNotification: (_) => false,
+      child: child,
+    );
   }
 
   Widget _buildPreview(BuildContext context) {
-    final event = widget.event;
+    final event = _event;
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final marker = eventMarkerColor(event, widget.activeProfileId);
@@ -244,12 +323,11 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
         if (chip.icon != Icons.attach_file_outlined) chip,
     ];
     final day = event.start.toLocal();
-    final checklistEntries = event.kind == CalendarEntryKind.checklist
-        ? flattenChecklistTree(event.checklist)
-        : const <ChecklistTreeEntry>[];
 
     return AlmanacFormPanel(
-      actions: widget.onAction == null || widget.actionLabel == null
+      actions: widget.embedded
+          ? null
+          : widget.onAction == null || widget.actionLabel == null
           ? const SizedBox.shrink()
           : SizedBox(
               width: double.infinity,
@@ -287,7 +365,7 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: showHeading
-                        ? SelectableText(
+                        ? AlmanacLinkText(
                             display.title,
                             style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w800),
@@ -297,14 +375,17 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
                 ),
               ),
               const SizedBox(width: AlmanacSpacing.xxs),
-              if (widget.onDuplicate != null)
-                _PreviewDuplicateButton(
-                  onDuplicate: () => unawaited(_duplicate()),
-                ),
-              if (widget.allowEdit) ...[
-                if (widget.onDuplicate != null)
-                  const SizedBox(width: AlmanacSpacing.xxs),
+              if (widget.allowEdit && !widget.embedded)
                 _PreviewEditButton(onEdit: _openEditor, busy: _openingEditor),
+              if (_canDuplicate || _canDelete) ...[
+                if (widget.allowEdit && !widget.embedded)
+                  const SizedBox(width: AlmanacSpacing.xxs),
+                _PreviewActionButtons(
+                  canDuplicate: _canDuplicate,
+                  canDelete: _canDelete,
+                  onDuplicate: () => unawaited(_duplicate()),
+                  onDelete: () => unawaited(_deleteFromMenu()),
+                ),
               ],
             ],
           ),
@@ -325,9 +406,7 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  event.isUndated
-                      ? l10n.undatedEntryLabel
-                      : l10n.fullDate(day),
+                  event.isUndated ? l10n.undatedEntryLabel : l10n.fullDate(day),
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
@@ -398,7 +477,7 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
           ],
           if (notesBody != null && notesBody.isNotEmpty) ...[
             const SizedBox(height: AlmanacSpacing.md),
-            SelectableText(
+            AlmanacLinkText(
               notesBody,
               style: Theme.of(
                 context,
@@ -408,7 +487,7 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
           if (event.kind != CalendarEntryKind.note)
             for (final line in detailLines) ...[
               const SizedBox(height: AlmanacSpacing.sm),
-              SelectableText(
+              AlmanacLinkText(
                 line,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: scheme.onSurface,
@@ -420,56 +499,58 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
             for (final line in detailLines)
               if (line != l10n.notes) ...[
                 const SizedBox(height: AlmanacSpacing.sm),
-                SelectableText(
+                AlmanacLinkText(
                   line,
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ],
-          if (checklistEntries.isNotEmpty) ...[
-            const SizedBox(height: AlmanacSpacing.md),
-            for (final entry in checklistEntries)
-              Padding(
-                padding: EdgeInsets.only(
-                  left: entry.depth * AlmanacSpacing.md,
-                  bottom: AlmanacSpacing.xs,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      entry.item.completed
-                          ? Icons.check_box_rounded
-                          : Icons.check_box_outline_blank_rounded,
-                      size: 22,
-                      color: entry.item.completed
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: AlmanacSpacing.xs),
-                    Expanded(
-                      child: Text(
-                        entry.item.title,
-                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                          decoration: entry.item.completed
-                              ? TextDecoration.lineThrough
-                              : null,
-                          color: entry.item.completed
-                              ? scheme.onSurfaceVariant
-                              : scheme.onSurface,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+          if (event.kind == CalendarEntryKind.note &&
+              widget.onEventUpdated != null &&
+              widget.allowEdit) ...[
+            const SizedBox(height: AlmanacSpacing.sm),
+            TextField(
+              controller: _noteAppendController,
+              decoration: InputDecoration(
+                hintText: l10n.addDescriptionHint,
+                isDense: true,
               ),
+              minLines: 1,
+              maxLines: 2,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (value) {
+                final line = value.trim();
+                if (line.isEmpty) return;
+                final body = (event.notes ?? '').trim();
+                final next = body.isEmpty ? line : '$body\n$line';
+                _noteAppendController.clear();
+                _commit(event.copyWith(notes: next));
+              },
+            ),
           ],
-          if (event.hasAttachments) ...[
+          if (event.kind == CalendarEntryKind.checklist) ...[
+            const SizedBox(height: AlmanacSpacing.md),
+            ChecklistView(
+              items: event.checklist,
+              compact: true,
+              progressColor: event.color,
+              onChanged: widget.onEventUpdated == null || !widget.allowEdit
+                  ? null
+                  : (items) => _commit(event.copyWith(checklist: items)),
+            ),
+          ],
+          if (event.hasAttachments ||
+              (event.kind == CalendarEntryKind.note &&
+                  widget.onEventUpdated != null &&
+                  widget.allowEdit)) ...[
             const SizedBox(height: AlmanacSpacing.md),
             NoteAttachmentsSection(
               eventId: event.id,
               attachments: event.attachments,
-              onChanged: (_) {},
-              readOnly: true,
+              onChanged: widget.onEventUpdated == null
+                  ? (_) {}
+                  : (attachments) =>
+                        _commit(event.copyWith(attachments: attachments)),
+              readOnly: widget.onEventUpdated == null || !widget.allowEdit,
             ),
           ],
           if (event.hasPomodoro) ...[
@@ -498,35 +579,49 @@ class _EventPreviewSheetState extends State<EventPreviewSheet> {
       ),
     );
   }
+
+  bool get _canDuplicate => widget.onDuplicate != null;
+
+  bool get _canDelete => widget.allowDelete && widget.onDelete != null;
 }
 
-class _PreviewDuplicateButton extends StatelessWidget {
-  const _PreviewDuplicateButton({required this.onDuplicate});
+class _PreviewActionButtons extends StatelessWidget {
+  const _PreviewActionButtons({
+    required this.canDuplicate,
+    required this.canDelete,
+    required this.onDuplicate,
+    required this.onDelete,
+  });
 
+  final bool canDuplicate;
+  final bool canDelete;
   final VoidCallback onDuplicate;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: l10n.duplicateEntry,
-      child: Material(
-        color: scheme.primary.withValues(alpha: 0.12),
-        shape: RoundedRectangleBorder(
-          borderRadius: AlmanacRadius.chip,
-          side: BorderSide(color: scheme.primary.withValues(alpha: 0.28)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onDuplicate,
-          child: SizedBox(
-            width: AlmanacSizes.buttonHeight,
-            height: AlmanacSizes.buttonHeight,
-            child: Icon(Icons.copy_outlined, size: 18, color: scheme.primary),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (canDuplicate)
+          AlmanacIconButton(
+            icon: Icons.copy_outlined,
+            tooltip: l10n.duplicateEntry,
+            variant: AlmanacIconButtonVariant.surface,
+            onPressed: onDuplicate,
           ),
-        ),
-      ),
+        if (canDuplicate && canDelete)
+          const SizedBox(width: AlmanacSpacing.xxs),
+        if (canDelete)
+          AlmanacIconButton(
+            icon: Icons.delete_outline,
+            tooltip: l10n.delete,
+            variant: AlmanacIconButtonVariant.surface,
+            iconColor: context.almanacColors.danger,
+            onPressed: onDelete,
+          ),
+      ],
     );
   }
 }

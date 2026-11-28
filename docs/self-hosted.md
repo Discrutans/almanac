@@ -118,7 +118,7 @@ curl -H "X-Api-Key: YOUR-KEY" -H "X-Profile-Id: default" \
 В `.env`:
 
 ```env
-ALMANAC_ANDROID_PACKAGE=com.example.almanac
+ALMANAC_ANDROID_PACKAGE=com.discrutans.almanac
 ALMANAC_ANDROID_SHA256_CERT=AA:BB:...
 ALMANAC_IOS_TEAM_ID=ABCDE12345
 ALMANAC_IOS_BUNDLE_ID=com.example.almanac

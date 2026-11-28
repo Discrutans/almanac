@@ -54,6 +54,26 @@ void main() {
       expect(fireText, '14:30');
     });
 
+    test('ReminderOffsetParts splits minutes into drums', () {
+      expect(
+        ReminderOffsetParts.fromMinutes(15).totalMinutes,
+        15,
+      );
+      expect(ReminderOffsetParts.fromMinutes(15).days, 0);
+      expect(ReminderOffsetParts.fromMinutes(15).hours, 0);
+      expect(ReminderOffsetParts.fromMinutes(15).minutes, 15);
+
+      final hourAndHalf = ReminderOffsetParts.fromMinutes(90);
+      expect(hourAndHalf.days, 0);
+      expect(hourAndHalf.hours, 1);
+      expect(hourAndHalf.minutes, 30);
+
+      final twoDays = ReminderOffsetParts.fromMinutes(2 * 1440 + 5);
+      expect(twoDays.days, 2);
+      expect(twoDays.minutes, 5);
+      expect(twoDays.totalMinutes, 2 * 1440 + 5);
+    });
+
     test('rejects values beyond horizon', () {
       final minutes = minutesBeforeFromReminderFireTimeText(
         eventStartTime: '12:00',

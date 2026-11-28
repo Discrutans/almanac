@@ -2,9 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/almanac_tokens.dart';
 
 /// Контрастный цвет текста/иконки на цветном фоне.
-Color almanacForegroundOn(Color background) {
-  return background.computeLuminance() > 0.55 ? Colors.black87 : Colors.white;
-}
+Color almanacForegroundOn(Color background) => AlmanacBrand.onFill(background);
 
 /// Скруглённый квадратный бейдж цвета в стиле Almanac.
 class AlmanacColorBadge extends StatelessWidget {
@@ -100,4 +98,5 @@ abstract final class AlmanacAvatarSize {
   static const double sm = 24;
   static const double md = 28;
   static const double lg = 40;
+  static const double control = AlmanacSizes.iconButton;
 }

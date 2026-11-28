@@ -4,6 +4,7 @@ import '../../../core/theme/almanac_tokens.dart';
 import 'event_form_sections.dart';
 import 'reminder_field.dart';
 
+/// Проверено 2026-11-03: не менять без явного запроса.
 /// Поля заметок, напоминания и сверхурочных для форм события.
 class EventFormExtras extends StatelessWidget {
   const EventFormExtras({
@@ -15,6 +16,7 @@ class EventFormExtras extends StatelessWidget {
     this.overtimeController,
     this.showOvertime = false,
     this.showNotes = true,
+    this.showReminder = true,
     this.compact = false,
   });
 
@@ -25,6 +27,7 @@ class EventFormExtras extends StatelessWidget {
   final TextEditingController? overtimeController;
   final bool showOvertime;
   final bool showNotes;
+  final bool showReminder;
   final bool compact;
 
   @override
@@ -44,13 +47,15 @@ class EventFormExtras extends StatelessWidget {
             alignLabelWithHint: true,
           ),
         ],
-        if (showNotes || !compact) const SizedBox(height: AlmanacSpacing.sm),
-        ReminderField(
-          eventStartTime: eventStartTime,
-          minutesBefore: reminderMinutesBefore,
-          onChanged: onReminderChanged,
-          compact: compact,
-        ),
+        if (showReminder) ...[
+          if (showNotes || !compact) const SizedBox(height: AlmanacSpacing.sm),
+          ReminderField(
+            eventStartTime: eventStartTime,
+            minutesBefore: reminderMinutesBefore,
+            onChanged: onReminderChanged,
+            compact: compact,
+          ),
+        ],
         if (showOvertime && overtimeController != null) ...[
           const SizedBox(height: AlmanacSpacing.sm),
           TextField(

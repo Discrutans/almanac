@@ -52,6 +52,7 @@ class WeekEventsDropGrid extends StatefulWidget {
     this.move,
     this.onMoveResult,
     this.forceFullHourAxis = false,
+    this.onShiftWeek,
   });
 
   final List<DateTime> weekDates;
@@ -89,6 +90,7 @@ class WeekEventsDropGrid extends StatefulWidget {
   final WeekMoveController? move;
   final ValueChanged<WeekMoveResult>? onMoveResult;
   final bool forceFullHourAxis;
+  final ValueChanged<bool>? onShiftWeek;
 
   @override
   State<WeekEventsDropGrid> createState() => WeekEventsDropGridState();
@@ -97,6 +99,8 @@ class WeekEventsDropGrid extends StatefulWidget {
 class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
   var _axisExpanded = false;
   var _resizeActive = false;
+
+  bool get resizeActive => _resizeActive;
   WeekAxisViewportPin? _viewportPin;
   var _pinClearAfterApply = false;
   int? _liveMinutes;
@@ -115,7 +119,12 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
     if (widget.columnWidth != null && widget.columnWidth! > 0) {
       return widget.columnWidth!;
     }
-    return box.size.width / widget.weekDates.length.clamp(1, 31);
+    return _usableGridWidth(box.size.width) /
+        widget.weekDates.length.clamp(1, 31);
+  }
+
+  double _usableGridWidth(double totalWidth) {
+    return (totalWidth - kWeekHourLabelWidth).clamp(1.0, totalWidth);
   }
 
   /// Expanded for drag/resize OR while a create-slot is selected.
@@ -126,6 +135,13 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
   void initState() {
     super.initState();
     _pinch = WeekPinchHourController(zoomLevel: widget.weekHourZoomLevel);
+    widget.move?.addListener(_syncLiveMinutesFromMove);
+  }
+
+  void _syncLiveMinutesFromMove() {
+    final move = widget.move;
+    if (move != null && move.active) return;
+    _setLiveMinutes(null);
   }
 
   WeekDropTarget? dropTargetAt(Offset globalPosition) =>
@@ -137,9 +153,17 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
     _viewportPin = pin.retargetMinutes(minutes);
   }
 
+  void resumeMoveAutoscroll() {
+    _edgeScroller?.resumeAfterWeekShift();
+  }
+
   @override
   void didUpdateWidget(covariant WeekEventsDropGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.move != widget.move) {
+      oldWidget.move?.removeListener(_syncLiveMinutesFromMove);
+      widget.move?.addListener(_syncLiveMinutesFromMove);
+    }
     final hadSlot = oldWidget.selectedSlot != null;
     final hasSlot = widget.selectedSlot != null;
     if (!hadSlot && hasSlot) {
@@ -165,6 +189,7 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
 
   @override
   void dispose() {
+    widget.move?.removeListener(_syncLiveMinutesFromMove);
     _edgeScroller?.dispose();
     _timedScroll.dispose();
     super.dispose();
@@ -278,6 +303,7 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
       topDockHeight: _allDayDockHeight,
       axis: _axis,
       allDayReserveHours: _allDayReserve,
+      leftInset: kWeekHourLabelWidth,
     );
   }
 
@@ -389,8 +415,9 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
     _edgeScroller ??= WeekCarouselDragAutoScroller(
       viewportKey: _timedViewportKey,
       scrollController: _timedScroll,
-      horizontalEnabled: false,
+      horizontalEnabled: widget.onShiftWeek != null,
       onVerticalScrollBy: _scrollTimedByEdge,
+      onShiftWeek: widget.onShiftWeek,
       timedTopInset: () => 0,
     );
   }
@@ -413,8 +440,7 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
       builder: (context, shellConstraints) {
         final dragEnabled = widget.onEventMoved != null;
         final slotMoveEnabled = widget.onSelectedSlotChanged != null;
-        final moveLayerEnabled =
-            widget.move != null && (dragEnabled || slotMoveEnabled);
+        final moveLayerEnabled = widget.move != null && dragEnabled;
         final stripHeight = CalendarDayBadgeLayout.weekStripHeightFromViewport(
           shellConstraints.maxWidth,
         );
@@ -436,7 +462,7 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
         );
         _axis = WeekHourAxis.fromEvents(
           events: timedEvents,
-          hideEmptyHours: widget.hideEmptyWeekHours,
+          hideEmptyHours: false,
           expanded: _axisFullyExpanded,
           hourHeight: _hourHeight,
           paddingBefore: widget.weekHourPaddingBefore,
@@ -464,148 +490,143 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
                       key: _timedViewportKey,
                       child: LayoutBuilder(
                         builder: (context, viewportConstraints) {
-                          final box =
-                              context.findRenderObject() as RenderBox?;
+                          final box = context.findRenderObject() as RenderBox?;
                           final columnWidth = box != null && box.hasSize
                               ? _timedColumnWidth(box)
                               : widget.columnWidth ??
-                                  viewportConstraints.maxWidth /
-                                      widget.weekDates.length.clamp(1, 31);
+                                    _usableGridWidth(
+                                          viewportConstraints.maxWidth,
+                                        ) /
+                                        widget.weekDates.length.clamp(1, 31);
                           Widget timedBody = Listener(
-                          onPointerDown: _onPinchPointerDown,
-                          onPointerMove: _onPinchPointerMove,
-                          onPointerUp: _onPinchPointerUp,
-                          onPointerCancel: _onPinchPointerUp,
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final viewport = constraints.maxHeight;
-                              final bodyHeight =
-                                  allDayHeight + _axis.totalHeight;
-                              return SingleChildScrollView(
-                                controller: _timedScroll,
-                                physics: (_resizeActive || _axisExpanded)
-                                    ? const NeverScrollableScrollPhysics()
-                                    : null,
-                                child: ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    minHeight: viewport,
-                                  ),
-                                  child: Align(
-                                    alignment: Alignment.bottomCenter,
-                                    child: SizedBox(
-                                      height: bodyHeight,
-                                      child: Stack(
-                                        children: [
-                                          Positioned(
-                                            top: allDayHeight,
-                                            left: 0,
-                                            right: 0,
-                                            height: _axis.totalHeight,
-                                            child: IgnorePointer(
-                                              child: WeekHourGridLines(
-                                                axis: _axis,
-                                                monolithic: true,
+                            onPointerDown: _onPinchPointerDown,
+                            onPointerMove: _onPinchPointerMove,
+                            onPointerUp: _onPinchPointerUp,
+                            onPointerCancel: _onPinchPointerUp,
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final viewport = constraints.maxHeight;
+                                final bodyHeight =
+                                    allDayHeight + _axis.totalHeight;
+                                return SingleChildScrollView(
+                                  controller: _timedScroll,
+                                  physics: (_resizeActive || _axisExpanded)
+                                      ? const NeverScrollableScrollPhysics()
+                                      : null,
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      minHeight: viewport,
+                                    ),
+                                    child: Align(
+                                      alignment: Alignment.bottomCenter,
+                                      child: SizedBox(
+                                        height: bodyHeight,
+                                        child: Stack(
+                                          children: [
+                                            Positioned(
+                                              top: allDayHeight,
+                                              left: kWeekHourLabelWidth,
+                                              right: 0,
+                                              height: _axis.totalHeight,
+                                              child: IgnorePointer(
+                                                child: WeekHourGridLines(
+                                                  axis: _axis,
+                                                  monolithic: true,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                          Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              for (
-                                                var i = 0;
-                                                i < widget.weekDates.length;
-                                                i++
-                                              )
-                                                Expanded(
-                                                  child: WeekDayColumn(
-                                                            date: widget
-                                                                .weekDates[i],
-                                                            events:
-                                                                eventsByDay[widget
-                                                                    .weekDates[i]] ??
-                                                                const [],
-                                                            selected: isSameCalendarDay(
-                                                              widget
-                                                                  .weekDates[i],
-                                                              widget
-                                                                  .selectedDate,
-                                                            ),
-                                                            activeProfileId: widget
-                                                                .activeProfileId,
-                                                            colorFilter: widget
-                                                                .colorFilter,
-                                                            profileSeedColors:
-                                                                widget
-                                                                    .profileSeedColors,
-                                                            profileNamesById: widget
-                                                                .profileNamesById,
-                                                            onEditEvent: widget
-                                                                .onEditEvent,
-                                                            moveEnabled:
-                                                                dragEnabled ||
-                                                                slotMoveEnabled,
-                                                            onResizeStarted:
-                                                                _beginResizeExpand,
-                                                            onHourAxisExpand:
-                                                                dragEnabled ||
-                                                                    slotMoveEnabled
-                                                                ? _beginAxisExpand
-                                                                : null,
-                                                            onEventResized: widget
-                                                                .onEventResized,
-                                                            onResizeEnded:
-                                                                _endResizeExpand,
-                                                            onResizeDragUpdate:
-                                                                _onResizeDragUpdate,
-                                                            onResizeApplyChanged:
-                                                                _onResizeApplyChanged,
-                                                            showDivider:
-                                                                i <
-                                                                widget
-                                                                        .weekDates
-                                                                        .length -
-                                                                    1,
-                                                            showAllDayBand:
-                                                                true,
-                                                            showTimedGrid: true,
-                                                            scrollTimedGrid:
-                                                                false,
-                                                            showHourLabels:
-                                                                false,
-                                                            paintHourLines:
-                                                                false,
-                                                            showNowLine: false,
-                                                            axis: _axis,
-                                                            hideEmptyWeekHours:
-                                                                widget
-                                                                    .hideEmptyWeekHours,
-                                                            forceFullHourAxis:
-                                                                _axisFullyExpanded,
-                                                            dragSession:
-                                                                widget.dragSession,
-                                                            onEmptySlotTap: widget
-                                                                .onEmptySlotTap,
-                                                            selectedSlot: widget
-                                                                .selectedSlot,
-                                                            onSelectedSlotChanged:
-                                                                widget
-                                                                    .onSelectedSlotChanged,
-                                                            onLiveMinutesChanged:
-                                                                _setLiveMinutes,
-                                                          ),
+                                            Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                const SizedBox(
+                                                  width: kWeekHourLabelWidth,
                                                 ),
-                                            ],
-                                          ),
-                                        ],
+                                                for (
+                                                  var i = 0;
+                                                  i < widget.weekDates.length;
+                                                  i++
+                                                )
+                                                  Expanded(
+                                                    child: WeekDayColumn(
+                                                      date: widget.weekDates[i],
+                                                      events:
+                                                          eventsByDay[widget
+                                                              .weekDates[i]] ??
+                                                          const [],
+                                                      selected:
+                                                          isSameCalendarDay(
+                                                            widget.weekDates[i],
+                                                            widget.selectedDate,
+                                                          ),
+                                                      activeProfileId: widget
+                                                          .activeProfileId,
+                                                      colorFilter:
+                                                          widget.colorFilter,
+                                                      profileSeedColors: widget
+                                                          .profileSeedColors,
+                                                      profileNamesById: widget
+                                                          .profileNamesById,
+                                                      onEditEvent:
+                                                          widget.onEditEvent,
+                                                      moveEnabled:
+                                                          dragEnabled ||
+                                                          slotMoveEnabled,
+                                                      onResizeStarted:
+                                                          _beginResizeExpand,
+                                                      onHourAxisExpand:
+                                                          dragEnabled ||
+                                                              slotMoveEnabled
+                                                          ? _beginAxisExpand
+                                                          : null,
+                                                      onEventResized:
+                                                          widget.onEventResized,
+                                                      onResizeEnded:
+                                                          _endResizeExpand,
+                                                      onResizeDragUpdate:
+                                                          _onResizeDragUpdate,
+                                                      onResizeApplyChanged:
+                                                          _onResizeApplyChanged,
+                                                      showDivider:
+                                                          i <
+                                                          widget
+                                                                  .weekDates
+                                                                  .length -
+                                                              1,
+                                                      showAllDayBand: true,
+                                                      showTimedGrid: true,
+                                                      scrollTimedGrid: false,
+                                                      showHourLabels: false,
+                                                      paintHourLines: false,
+                                                      showNowLine: false,
+                                                      axis: _axis,
+                                                      hideEmptyWeekHours: widget
+                                                          .hideEmptyWeekHours,
+                                                      forceFullHourAxis:
+                                                          _axisFullyExpanded,
+                                                      dragSession:
+                                                          widget.dragSession,
+                                                      onEmptySlotTap:
+                                                          widget.onEmptySlotTap,
+                                                      selectedSlot:
+                                                          widget.selectedSlot,
+                                                      onSelectedSlotChanged: widget
+                                                          .onSelectedSlotChanged,
+                                                      onLiveMinutesChanged:
+                                                          _setLiveMinutes,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              );
-                            },
-                          ),
-                        );
+                                );
+                              },
+                            ),
+                          );
                           final move = widget.move;
                           if (move != null) {
                             timedBody = WeekTimedDragLayer(
@@ -614,6 +635,7 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
                               axis: _axis,
                               dates: widget.weekDates,
                               columnWidth: columnWidth,
+                              leftInset: kWeekHourLabelWidth,
                               timedScroll: _timedScroll,
                               allDayHeight: allDayHeight,
                               onActiveChanged: (active, pinMinutes) {
@@ -629,7 +651,7 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
                                 _ensureEdgeScroller();
                                 _edgeScroller!.updateDragPosition(
                                   global,
-                                  horizontalEnabled: false,
+                                  horizontalEnabled: widget.onShiftWeek != null,
                                 );
                               },
                               onResult: (result) {
@@ -658,6 +680,23 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
                           final labelWidth = weekHourLabelSlotWidth(
                             _axis.hourHeight,
                           );
+                          final move = widget.move;
+                          Widget hourLabels({
+                            required bool dragging,
+                            WeekDropPreview? preview,
+                          }) {
+                            return WeekHourLabels(
+                              axis: _axis,
+                              liveMinutes: dragging ? null : _liveMinutes,
+                              rangeStartMinutes: dragging
+                                  ? preview?.startMinutes
+                                  : widget.selectedSlot?.startMinutes,
+                              rangeEndMinutes: dragging
+                                  ? preview?.endMinutes
+                                  : widget.selectedSlot?.endMinutes,
+                            );
+                          }
+
                           return WeekTimedScrollLayer(
                             scrollController: _timedScroll,
                             viewportHeight: viewport,
@@ -670,10 +709,20 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
                                   left: 0,
                                   width: labelWidth,
                                   height: _axis.totalHeight,
-                                  child: WeekHourLabels(
-                                    axis: _axis,
-                                    liveMinutes: _liveMinutes,
-                                  ),
+                                  child: move == null
+                                      ? hourLabels(dragging: false)
+                                      : ListenableBuilder(
+                                          listenable: move,
+                                          builder: (context, _) {
+                                            final dragging = move.active;
+                                            return hourLabels(
+                                              dragging: dragging,
+                                              preview: dragging
+                                                  ? move.preview
+                                                  : null,
+                                            );
+                                          },
+                                        ),
                                 ),
                               ],
                             ),
@@ -698,7 +747,8 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
                               return const SizedBox.shrink();
                             }
                             final colWidth =
-                                constraints.maxWidth / widget.weekDates.length;
+                                _usableGridWidth(constraints.maxWidth) /
+                                widget.weekDates.length;
                             return WeekTimedScrollLayer(
                               scrollController: _timedScroll,
                               viewportHeight: viewport,
@@ -706,7 +756,9 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
                               child: Stack(
                                 children: [
                                   Positioned(
-                                    left: colWidth * todayIndex,
+                                    left:
+                                        kWeekHourLabelWidth +
+                                        colWidth * todayIndex,
                                     width: colWidth,
                                     top: allDayHeight,
                                     height: _axis.totalHeight,
@@ -730,7 +782,6 @@ class WeekEventsDropGridState extends State<WeekEventsDropGrid> {
       },
     );
   }
-
 }
 
 List<AppEvent> dayEventsForWeekColumn({

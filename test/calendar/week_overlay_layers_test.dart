@@ -83,15 +83,16 @@ AppEvent _personal({
 void main() {
   final day = DateTime(2026, 9, 16);
 
-  test('create snap is hour floor; resize snap stays 15', () {
+  test('create snap is 60 minutes; resize snap stays 15', () {
     expect(weekHourFloorMinutes(6 * 60 + 40), 6 * 60);
     expect(weekHourFloorMinutes(6 * 60 + 20), 6 * 60);
     expect(snapWeekByKind(6 * 60 + 40, WeekMinuteSnapKind.hourCell), 6 * 60);
+    expect(snapWeekCreateMinutes(6 * 60 + 40), 7 * 60);
     expect(snapWeekMinutes(6 * 60 + 40), 6 * 60 + 45);
     expect(snapWeekMinutes(6 * 60 + 22), 6 * 60 + 15);
   });
 
-  test('fromTap builds a full hour slot from hour floor', () {
+  test('fromTap builds a 1-hour slot from hour-floor snap', () {
     final slot = WeekGridSlot.fromTap(
       day,
       const TimeOfDay(hour: 6, minute: 40),
@@ -261,13 +262,6 @@ void main() {
   });
 
   test('hour cells are square insets matching column width', () {
-    // ignore: deprecated_member_use_from_same_package
-    expect(weekSquareHourHeight(110), 110);
-    // ignore: deprecated_member_use_from_same_package
-    expect(weekSquareHourHeight(20), kWeekHourHeightMin);
-    // ignore: deprecated_member_use_from_same_package
-    expect(weekSquareHourHeight(400), kWeekHourHeightMax);
-
     final axis = WeekHourAxis.fromEvents(
       events: const [],
       hideEmptyHours: false,

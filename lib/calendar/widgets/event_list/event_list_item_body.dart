@@ -13,7 +13,7 @@ class _SlidableEventCard extends StatelessWidget {
     required this.dense,
     required this.isScheduleEvent,
     this.onOpen,
-    required this.onEventUpdated,
+    this.onEventUpdated,
     this.onShiftQuickAction,
     this.onMoveToDate,
     required this.onToggleExpanded,
@@ -31,7 +31,7 @@ class _SlidableEventCard extends StatelessWidget {
   final bool dense;
   final bool isScheduleEvent;
   final VoidCallback? onOpen;
-  final ValueChanged<AppEvent> onEventUpdated;
+  final ValueChanged<AppEvent>? onEventUpdated;
   final ShiftQuickActionCallback? onShiftQuickAction;
   final EventMoveToDateCallback? onMoveToDate;
   final VoidCallback? onToggleExpanded;
@@ -61,6 +61,8 @@ class _SlidableEventCard extends StatelessWidget {
       builder: (context, child) {
         return Material(
           color: background,
+          clipBehavior: Clip.antiAlias,
+          shape: const RoundedRectangleBorder(borderRadius: AlmanacRadius.card),
           child: DecoratedBox(
             decoration: BoxDecoration(
               border: Border(
@@ -214,11 +216,14 @@ class _EventCardTitleRow extends StatelessWidget {
             event.entrySource.isScheduleRelated
         ? formatEventTimeRange(event)
         : null;
-    final amountLabel = event.kind == CalendarEntryKind.savingsGoal &&
+    final amountLabel =
+        event.kind == CalendarEntryKind.savingsGoal &&
             event.savingsTargetAmount != null
         ? formatMoney(event.savingsTargetAmount!)
         : null;
-    final heading = timeLabel ?? amountLabel;
+    final heading = (timeLabel != null && timeLabel.isNotEmpty)
+        ? timeLabel
+        : amountLabel;
     final title = event.kind == CalendarEntryKind.note
         ? event.title
         : event.noteDisplayTitle;
@@ -470,4 +475,3 @@ class _EventCardDetails extends StatelessWidget {
     );
   }
 }
-

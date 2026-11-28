@@ -67,7 +67,7 @@
 
 | Компонент | Строки (approx) | Проблема |
 |-----------|-----------------|----------|
-| `calendar_screen_actions.dart` (part) | ~966 | CRUD, booking, YDB, navigation, create — **кандидат на CalendarFlowController** |
+| `calendar_screen_actions.dart` (part) | ~966 | CRUD, booking, YDB, navigation, create. Docs previously named this `CalendarFlowController`; the mixin is the live API and is not being extracted (verified UX 2026-11-03/04). |
 
 ---
 

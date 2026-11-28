@@ -10,7 +10,7 @@ import UIKit
     GeneratedPluginRegistrant.register(with: self)
     if let messenger = registrar(forPlugin: "AlmanacHighRefreshRate")?.messenger() {
       let channel = FlutterMethodChannel(
-        name: "com.example.almanac/high_refresh_rate",
+        name: "com.discrutans.almanac/high_refresh_rate",
         binaryMessenger: messenger
       )
       channel.setMethodCallHandler { call, result in
@@ -23,6 +23,24 @@ import UIKit
         } else {
           result(60.0)
         }
+      }
+    }
+    if let messenger = registrar(forPlugin: "AlmanacOpenUrl")?.messenger() {
+      let channel = FlutterMethodChannel(
+        name: "com.discrutans.almanac/open_url",
+        binaryMessenger: messenger
+      )
+      channel.setMethodCallHandler { call, result in
+        guard call.method == "open",
+              let urlString = call.arguments as? String,
+              let url = URL(string: urlString)
+        else {
+          result(false)
+          return
+        }
+        UIApplication.shared.open(url, options: [:], completionHandler: { opened in
+          result(opened)
+        })
       }
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)

@@ -16,9 +16,13 @@
 ## Этап 2. Панели и модалки
 
 - Свайп закрытия: `ValueNotifier` + `Transform.translate`, **без** `setState` и `Opacity` на всём дереве.
+- Overscroll-dismiss только у края основного скроллера (`depth == 0`, есть `dragDetails`); fling не двигает панель.
 - `Clip.hardEdge` вместо `antiAlias` на оболочке.
 - `RepaintBoundary` вокруг контента формы.
-- Тело панели наследует физику `ScrollConfiguration`, а не жёсткий `ClampingScrollPhysics`.
+- Тело панели — `CustomScrollView` с `cacheExtent` и физикой `ScrollConfiguration`.
+- Клавиатура: `viewInsets` в padding скролла, внешняя рамка только `viewPadding` (панель не сжимается).
+- Длинные листы (день, профили, inbox, графики, цели) — свой `AlmanacSheetPrimaryScroll`, `showAlmanacSheet(scrollable: false)`.
+- Настройки: превью акцента только внутри шита; в календарь цвет пишется при закрытии. Пресеты вместо полной палитры.
 
 ## Этап 3. Календарь
 
@@ -29,8 +33,8 @@
 
 ## Этап 4. Остальной UI
 
-- Сессия, создание collaborative-сессии, шаблоны, color picker — `cacheExtent` + dismiss клавиатуры по драгу.
-- Вложенные `NeverScrollableScrollPhysics` списки (профили, графики, цели) остаются внутри скролла панели.
+- Сессия, шаблоны, color picker — `chipCacheExtent` / dismiss клавиатуры по драгу.
+- Карточки событий: dim через alpha цвета, без `Opacity` saveLayer.
 
 ## Этап 5. Проверка
 

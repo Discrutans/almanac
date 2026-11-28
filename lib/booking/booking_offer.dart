@@ -5,6 +5,7 @@ import 'package:kalender/kalender.dart';
 
 import '../calendar/calendar_event_index.dart';
 import '../calendar/calendar_types.dart';
+import '../cloud/space_slot_projection.dart';
 import '../core/theme/almanac_tokens.dart';
 import '../platform/session_types.dart';
 
@@ -211,6 +212,15 @@ abstract final class BookingOfferEvents {
     final result = <AppEvent>[];
     for (final event in events) {
       if (!isBookingSurface(event)) continue;
+      if (SpaceSlotProjection.isCloudSlot(event)) {
+        result.add(event);
+        continue;
+      }
+      if (event.entrySource == CalendarEntrySource.booking &&
+          AppEvent.bookingRequestId(event.id) != null) {
+        result.add(event);
+        continue;
+      }
       final state = readState(event);
       final mine = state.isBookedBy(guestProfileId, guestName: guestName);
       if (mine) {

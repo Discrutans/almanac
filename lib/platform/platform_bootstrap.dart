@@ -1,29 +1,20 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../core/config/app_config.dart';
-import '../data/local/local_data_store.dart';
-import '../data/remote/remote_auto_sync.dart';
-import '../data/remote/sync_ui_helpers.dart';
-import 'platform_types.dart';
 import '../state/app_providers.dart';
-import '../state/remote_config_providers.dart';
 import '../platform/push_notification_service.dart';
 import '../platform/high_refresh_rate.dart';
 import '../state/session_pending_providers.dart';
+import '../cloud/cloud_features.dart';
+import '../cloud/firebase_bootstrap.dart';
+import '../cloud/space_push_policy.dart';
+import '../cloud/space_sync_service.dart';
+import '../cloud/space_types.dart';
+import '../data/profiles/profile_kind.dart';
+import '../profiles/owner_cloud_card.dart';
+import '../state/calendar_events_notifier.dart';
 
-final remoteAutoSyncSchedulerProvider = Provider<RemoteAutoSyncScheduler>((
-  ref,
-) {
-  final scheduler = RemoteAutoSyncScheduler(
-    () => ref.read(remoteSyncServiceProvider),
-  );
-  ref.onDispose(scheduler.dispose);
-  return scheduler;
-});
-
-/// Подключает self-hosted backend при старте: pending-заявки, регистрация устройства.
+/// Подключает SpaceCloud при старте: watch, push, pending no-op.
 class PlatformBootstrap extends ConsumerStatefulWidget {
   const PlatformBootstrap({super.key, required this.child});
 
@@ -37,18 +28,15 @@ class _PlatformBootstrapState extends ConsumerState<PlatformBootstrap>
     with WidgetsBindingObserver {
   static const _pendingPollInterval = Duration(seconds: 10);
 
-  late final LocalDataStore _store;
-  late final void Function() _persistHandler;
   Timer? _pendingPollTimer;
+  final _spaceWatches = <StreamSubscription<void>>[];
+  final _lockWatches = <StreamSubscription<void>>[];
+  var _tokenRefreshWired = false;
+  var _lifecycle = AppLifecycleState.resumed;
 
   @override
   void initState() {
     super.initState();
-    _store = ref.read(localDataStoreProvider);
-    _persistHandler = _scheduleAutoSync;
-    ref.read(remoteAutoSyncSchedulerProvider).onRestored = () {
-      refreshAfterRemoteRestore(ref);
-    };
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
   }
@@ -56,128 +44,295 @@ class _PlatformBootstrapState extends ConsumerState<PlatformBootstrap>
   @override
   void dispose() {
     _pendingPollTimer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    if (_store.onPersisted == _persistHandler) {
-      _store.onPersisted = null;
+    for (final sub in _spaceWatches) {
+      unawaited(sub.cancel());
     }
+    _spaceWatches.clear();
+    _cancelEventLockWatches();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycle = state;
     if (state == AppLifecycleState.resumed) {
       unawaited(HighRefreshRate.configure());
-      _refreshRemote();
+      unawaited(_refreshRemote());
+      _listenSpaces();
+      _listenEventLocks();
+    } else {
+      _cancelSpaceWatches();
+      _cancelEventLockWatches();
     }
   }
 
   Future<void> _bootstrap() async {
+    final entitlement = ref.read(entitlementControllerProvider);
+    entitlement.onBillingPushed = () => unawaited(syncOwnedSpaceFlags(ref));
+    await entitlement.load();
+    await entitlement.refreshFromCloud();
+    await syncOwnedSpaceFlags(ref);
     await PushNotificationService.instance.initialize();
     PushNotificationService.instance.listen((_) => _refreshRemote());
-    _wireAutoSync();
+    ref.read(localDataStoreProvider).onSpacePendingChanged = () {
+      unawaited(_flushSpacePending());
+    };
     _startPendingPoll();
     await _refreshRemote();
-    await _registerDevice();
+    _listenSpaces();
+    _listenEventLocks();
+    await _registerSpacePush();
+  }
+
+  SpaceSyncService _spaceSync() {
+    return SpaceSyncService(
+      cloud: ref.read(spaceCloudProvider),
+      events: ref.read(eventRepositoryProvider),
+      store: ref.read(localDataStoreProvider),
+    );
+  }
+
+  Future<void> _flushSpacePending() async {
+    if (!isRemoteSpaceCloudReady()) return;
+    final sync = _spaceSync();
+    try {
+      final touched = await sync.flushPending(
+        profiles: ref.read(contextProfilesProvider).profiles,
+        onQuota: () {
+          ref.read(spaceQuotaNoticeProvider.notifier).state = true;
+        },
+        onRescheduleFailed: (profile) {
+          return sync.pullSpace(
+            profile,
+            months: spaceSyncMonths(
+              subscribed: ref
+                  .read(almanacEntitlementProvider)
+                  .isOwnerSubscribed,
+            ),
+          );
+        },
+      );
+      for (final spaceId in touched) {
+        ref.invalidate(spaceRequestsProvider(spaceId));
+      }
+    } catch (_) {}
   }
 
   void _startPendingPoll() {
     _pendingPollTimer?.cancel();
     _pendingPollTimer = Timer.periodic(_pendingPollInterval, (_) {
-      _refreshRemote();
+      refreshRemoteSessionPending(ref);
     });
   }
 
-  void _wireAutoSync() {
-    _store.onPersisted = _persistHandler;
-  }
-
-  void _scheduleAutoSync() {
-    if (!ref.read(isRemoteSyncConfiguredProvider)) return;
-    if (!ref.read(appConfigProvider).enableAutoRemoteSync) return;
-    final profileId = ref.read(activeProfileIdProvider);
-    final config = ref
-        .read(platformConfigRepositoryProvider)
-        .getOrCreateConfig(profileId: profileId);
-    if (!config.autoPush) return;
-    ref
-        .read(remoteAutoSyncSchedulerProvider)
-        .schedulePush(onlyProfileId: profileId);
-  }
+  bool get _cloudCalendarVisible => shouldWatchCloudCalendar(
+    remoteReady: isRemoteSpaceCloudReady(),
+    lifecycle: _lifecycle,
+    activeKind: ref.read(contextProfilesProvider).active.kind,
+  );
 
   Future<void> _refreshRemote() async {
-    if (ref.read(remotePlatformApiProvider) != null) {
-      refreshRemoteSessionPending(ref);
+    await ref.read(entitlementControllerProvider).refreshFromCloud();
+    await _flushSpacePending();
+    if (_cloudCalendarVisible) {
+      await _pullSpaces();
     }
-    if (!ref.read(isRemoteSyncConfiguredProvider)) return;
-    if (!ref.read(appConfigProvider).enableAutoRemoteSync) return;
-    final profileId = ref.read(activeProfileIdProvider);
-    final config = ref
-        .read(platformConfigRepositoryProvider)
-        .getOrCreateConfig(profileId: profileId);
-    if (config.autoPull) {
-      await ref
-          .read(remoteAutoSyncSchedulerProvider)
-          .syncNow(pushIfLocalNewer: false, onlyProfileId: profileId);
-    }
+    refreshRemoteSessionPending(ref);
     await _refreshEventLocks();
   }
 
   Future<void> _refreshEventLocks() async {
     try {
       await ref.read(eventLockServiceProvider).refreshActive();
-      ref.read(eventLocksRevisionProvider.notifier).state++;
     } catch (_) {
       // Locks are best-effort; edit still checks acquire().
     }
   }
 
-  String _deviceToken(AppConfig config, PlatformConfig platformConfig) {
-    if (config.pushDeviceToken.isNotEmpty) return config.pushDeviceToken;
-    if (platformConfig.pushToken.isNotEmpty) return platformConfig.pushToken;
-    if (platformConfig.deviceId.isNotEmpty) return platformConfig.deviceId;
-    return platformConfig.apiKey;
+  bool get _eventLocksVisible => shouldWatchEventLocks(
+    remoteReady: isRemoteSpaceCloudReady(),
+    lifecycle: _lifecycle,
+    profileKinds: [
+      for (final profile in ref.read(contextProfilesProvider).profiles)
+        profile.kind,
+    ],
+  );
+
+  void _cancelEventLockWatches() {
+    for (final sub in _lockWatches) {
+      unawaited(sub.cancel());
+    }
+    _lockWatches.clear();
   }
 
-  Future<void> _registerDevice() async {
-    final remote = ref.read(remotePlatformApiProvider);
-    if (remote == null) return;
+  void _listenEventLocks() {
+    _cancelEventLockWatches();
+    if (!_eventLocksVisible) return;
+    final cloud = ref.read(spaceCloudProvider);
+    final service = ref.read(eventLockServiceProvider);
+    for (final profile in ref.read(contextProfilesProvider).profiles) {
+      if (profile.kind == ProfileKind.personal) continue;
+      _lockWatches.add(
+        cloud.watchEventLocks(profile.id).listen((_) {
+          unawaited(service.refreshActive());
+        }),
+      );
+    }
+  }
 
+  Future<void> _pullSpaces() async {
+    if (!isRemoteSpaceCloudReady() || !_cloudCalendarVisible) return;
+    final months = spaceSyncMonths(
+      subscribed: ref.read(almanacEntitlementProvider).isOwnerSubscribed,
+    );
+    final sync = _spaceSync();
+    final active = ref.read(contextProfilesProvider).active;
+    try {
+      await sync.flushPending(
+        profiles: ref.read(contextProfilesProvider).profiles,
+        onQuota: () {
+          ref.read(spaceQuotaNoticeProvider.notifier).state = true;
+        },
+      );
+      await sync.pullSpace(active, months: months);
+    } catch (_) {}
+    ref.read(calendarEventsProvider.notifier).reload();
+    unawaited(_registerSpacePush());
+  }
+
+  void _cancelSpaceWatches() {
+    for (final sub in _spaceWatches) {
+      unawaited(sub.cancel());
+    }
+    _spaceWatches.clear();
+  }
+
+  void _listenSpaces() {
+    _cancelSpaceWatches();
+    if (!_cloudCalendarVisible) return;
+    final cloud = ref.read(spaceCloudProvider);
+    final months = spaceSyncMonths(
+      subscribed: ref.read(almanacEntitlementProvider).isOwnerSubscribed,
+    );
+    final sync = _spaceSync();
+    final profile = ref.read(contextProfilesProvider).active;
+    _spaceWatches.add(
+      cloud.watchSpace(profile.id).listen((_) async {
+        try {
+          await sync.flushPending(
+            profiles: ref.read(contextProfilesProvider).profiles,
+            onQuota: () {
+              ref.read(spaceQuotaNoticeProvider.notifier).state = true;
+            },
+          );
+          await sync.pullSpace(profile, months: months);
+          ref.invalidate(spaceRecordProvider(profile.id));
+          ref.invalidate(spaceMembersProvider(profile.id));
+          ref.invalidate(spaceServicesProvider(profile.id));
+          ref.invalidate(spaceWindowsProvider(profile.id));
+          ref.invalidate(spaceRequestsProvider(profile.id));
+          ref.read(calendarEventsProvider.notifier).reload();
+        } catch (_) {}
+      }),
+    );
+  }
+
+  Future<List<String>> _pushSpaceIds() async {
+    final localSubscribed = ref
+        .read(almanacEntitlementProvider)
+        .isOwnerSubscribed;
+    final cloud = ref.read(spaceCloudProvider);
+    final profiles = ref.read(contextProfilesProvider).profiles;
+    final spacesById = <String, SpaceRecord>{};
+    for (final profile in profiles) {
+      if (profile.kind == ProfileKind.personal) continue;
+      try {
+        final space = await cloud.spaceById(profile.id);
+        if (space != null) spacesById[profile.id] = space;
+      } catch (_) {}
+    }
+    return spaceIdsForPushToken(
+      localSubscribed: localSubscribed,
+      profiles: profiles,
+      spacesById: spacesById,
+    );
+  }
+
+  Future<void> _registerSpacePush() async {
+    if (!isRemoteSpaceCloudReady()) return;
+    if (!_tokenRefreshWired) {
+      _tokenRefreshWired = true;
+      PushNotificationService.instance.listenTokenRefresh((value) {
+        unawaited(_registerSpacePushToken(value));
+      });
+    }
+    final spaceIds = await _pushSpaceIds();
+    final localSubscribed = ref
+        .read(almanacEntitlementProvider)
+        .isOwnerSubscribed;
+    if (!shouldRegisterSpacePush(
+      localSubscribed: localSubscribed,
+      spaceIds: spaceIds,
+    )) {
+      return;
+    }
     final profileId = ref.read(activeProfileIdProvider);
     final appConfig = ref.read(appConfigProvider);
     final config = ref
         .read(platformConfigRepositoryProvider)
         .getOrCreateConfig(profileId: profileId);
-    if (!config.notificationsEnabled) return;
-
-    try {
-      await remote.verifyWorkspace(profileId: profileId);
-      final pushToken = await PushNotificationService.instance.currentToken(
-        config: appConfig,
-        platformConfig: config,
-      );
-      await remote.registerDeviceToken(
-        profileId: profileId,
-        token: pushToken ?? _deviceToken(appConfig, config),
-        platform: defaultTargetPlatform.name,
-      );
-    } catch (_) {
-      // Server may be offline at startup.
+    final token = await PushNotificationService.instance.currentToken(
+      config: appConfig,
+      platformConfig: config,
+    );
+    if (token != null && token.isNotEmpty) {
+      await _registerSpacePushToken(token, spaceIds: spaceIds);
     }
+  }
+
+  Future<void> _registerSpacePushToken(
+    String token, {
+    Iterable<String>? spaceIds,
+  }) async {
+    final cloud = ref.read(spaceCloudProvider);
+    if (!isRemoteSpaceCloudReady()) return;
+    final ids = spaceIds?.toList() ?? await _pushSpaceIds();
+    final localSubscribed = ref
+        .read(almanacEntitlementProvider)
+        .isOwnerSubscribed;
+    if (!shouldRegisterSpacePush(
+      localSubscribed: localSubscribed,
+      spaceIds: ids,
+    )) {
+      return;
+    }
+    if (ids.isEmpty) return;
+    try {
+      await cloud.registerPushToken(token, spaceIds: ids);
+    } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context) {
     ref.listen<int>(platformSettingsRevisionProvider, (previous, next) {
       if (previous != next) {
-        unawaited(_registerDevice());
+        unawaited(_registerSpacePush());
         unawaited(_refreshRemote());
+        _listenSpaces();
+        _listenEventLocks();
       }
     });
-    ref.listen(remotePlatformApiProvider, (previous, next) {
-      if (previous?.baseUrl != next?.baseUrl) {
-        unawaited(_registerDevice());
-        unawaited(_refreshRemote());
+    ref.listen(activeProfileIdProvider, (previous, next) {
+      if (previous != next) {
+        _listenSpaces();
+        _listenEventLocks();
+        if (_cloudCalendarVisible) unawaited(_pullSpaces());
+        unawaited(_registerSpacePush());
       }
+    });
+    ref.listen(almanacEntitlementProvider, (previous, next) {
+      if (previous != next) unawaited(_registerSpacePush());
     });
     return widget.child;
   }

@@ -8,7 +8,7 @@
 
 ```env
 ALMANAC_PUBLIC_ORIGIN=https://api.example.com
-ALMANAC_ANDROID_PACKAGE=com.example.almanac
+ALMANAC_ANDROID_PACKAGE=com.discrutans.almanac
 ALMANAC_ANDROID_SHA256_CERT=AA:BB:CC:...
 ALMANAC_IOS_TEAM_ID=ABCDE12345
 ALMANAC_IOS_BUNDLE_ID=com.example.almanac
@@ -31,7 +31,7 @@ curl https://api.example.com/.well-known/apple-app-site-association
 ALMANAC_DEEP_LINK_HOST=api.example.com
 ```
 
-`AndroidManifest.xml` уже содержит intent-filter с `android:autoVerify="true"` для:
+`AndroidManifest.xml` содержит HTTPS intent-filter (`autoVerify` только если хост не `localhost`) для:
 - `https://HOST/join`
 - `https://HOST/book`
 - `https://HOST/plan`
@@ -45,7 +45,7 @@ keytool -list -v -keystore your-release.jks -alias your-alias
 Сборка release → установка → проверка:
 
 ```bash
-adb shell pm get-app-links com.example.almanac
+adb shell pm get-app-links com.discrutans.almanac
 ```
 
 ## 3. iOS

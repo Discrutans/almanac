@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../calendar_event_index.dart';
 import '../../calendar_types.dart';
+import '../../event_time_interval.dart';
 import '../../event_time_utils.dart';
+import 'week_drag_policy.dart';
 import 'week_drop_hit_test.dart';
 import 'week_grid_slot.dart';
 import 'week_move_types.dart';
@@ -24,6 +26,7 @@ class WeekMoveController extends ChangeNotifier {
   int? _pendingPointer;
   Offset? _pendingGlobal;
   int _grabOffsetMinutes = 0;
+  int _grabDurationMinutes = kWeekTimeSnapMinutes;
 
   int? get pendingPointer => _pendingPointer;
 
@@ -79,9 +82,54 @@ class WeekMoveController extends ChangeNotifier {
     lastGlobal = null;
     preview = null;
     highlightDate = null;
+    _grabDurationMinutes = _durationForPayload(candidate.payload);
     _grabOffsetMinutes = _computeGrabOffset(global, candidate.payload);
     notifyListeners();
     pointerMove(global);
+  }
+
+  int _durationForPayload(WeekMovePayload payload) {
+    return switch (payload) {
+      WeekMoveEventPayload(
+        :final event,
+        :final sourceStartMinutes,
+        :final sourceEndMinutes,
+        :final intervalIndex,
+      )
+          when event.isTimed =>
+        () {
+          final start =
+              sourceStartMinutes ?? _windowStartMinutes(event, intervalIndex);
+          final end =
+              sourceEndMinutes ??
+              _windowEndMinutes(event, intervalIndex, start);
+          return (end - start).clamp(kWeekTimeSnapMinutes, 24 * 60);
+        }(),
+      WeekMoveSlotPayload(:final slot) =>
+        (slot.endMinutes - slot.startMinutes).clamp(
+          kWeekTimeSnapMinutes,
+          24 * 60,
+        ),
+      _ => kWeekTimeSnapMinutes,
+    };
+  }
+
+  int _windowStartMinutes(AppEvent event, int intervalIndex) {
+    final windows = event.timeWindows;
+    if (intervalIndex >= 0 && intervalIndex < windows.length) {
+      return intervalStartMinutes(windows[intervalIndex]) ??
+          eventStartMinutesOfDay(event);
+    }
+    return eventStartMinutesOfDay(event);
+  }
+
+  int _windowEndMinutes(AppEvent event, int intervalIndex, int start) {
+    final windows = event.timeWindows;
+    if (intervalIndex >= 0 && intervalIndex < windows.length) {
+      return intervalEndMinutes(windows[intervalIndex], startMinutes: start) ??
+          eventDisplayEndMinutesOfDay(event);
+    }
+    return eventDisplayEndMinutesOfDay(event);
   }
 
   int _computeGrabOffset(Offset global, WeekMovePayload payload) {
@@ -90,25 +138,34 @@ class WeekMoveController extends ChangeNotifier {
     if (rawMinutes == null || target!.isAllDayHost) return 0;
 
     return switch (payload) {
-      WeekMoveEventPayload(:final event) when event.isTimed => () {
-          final start = eventStartMinutesOfDay(event);
-          final end = eventDisplayEndMinutesOfDay(event);
-          final duration = (end - start).clamp(
-            kWeekTimeSnapMinutes,
-            24 * 60,
-          );
+      WeekMoveEventPayload(
+        :final event,
+        :final intervalIndex,
+        :final sourceStartMinutes,
+        :final sourceEndMinutes,
+      )
+          when event.isTimed =>
+        () {
+          final start =
+              sourceStartMinutes ?? _windowStartMinutes(event, intervalIndex);
+          final end =
+              sourceEndMinutes ??
+              _windowEndMinutes(event, intervalIndex, start);
+          final duration = (end - start).clamp(kWeekTimeSnapMinutes, 24 * 60);
           final snapped = snapWeekMinutes(rawMinutes);
           return (snapped - start).clamp(0, duration - kWeekTimeSnapMinutes);
         }(),
       WeekMoveSlotPayload(:final slot) => () {
-          final duration = (slot.endMinutes - slot.startMinutes).clamp(
-            kWeekTimeSnapMinutes,
-            24 * 60,
-          );
-          final snapped = snapWeekMinutes(rawMinutes);
-          return (snapped - slot.startMinutes)
-              .clamp(0, duration - kWeekTimeSnapMinutes);
-        }(),
+        final duration = (slot.endMinutes - slot.startMinutes).clamp(
+          kWeekTimeSnapMinutes,
+          24 * 60,
+        );
+        final snapped = snapWeekMinutes(rawMinutes);
+        return (snapped - slot.startMinutes).clamp(
+          0,
+          duration - kWeekTimeSnapMinutes,
+        );
+      }(),
       _ => 0,
     };
   }
@@ -118,10 +175,9 @@ class WeekMoveController extends ChangeNotifier {
       return target;
     }
     final raw = target.minutesOfDay!;
-    final start = snapWeekMinutes(raw - _grabOffsetMinutes).clamp(
-      0,
-      24 * 60 - kWeekTimeSnapMinutes,
-    );
+    final start = snapWeekMinutes(
+      raw - _grabOffsetMinutes,
+    ).clamp(0, 24 * 60 - kWeekTimeSnapMinutes);
     return target.copyWith(minutesOfDay: start);
   }
 
@@ -153,37 +209,69 @@ class WeekMoveController extends ChangeNotifier {
     }
 
     return switch (movePayload) {
-      WeekMoveEventPayload(:final event) => _commitEvent(event, target),
+      WeekMoveEventPayload payload => _commitEvent(payload, target),
       WeekMoveSlotPayload(:final slot) => _commitSlot(slot, target),
     };
   }
 
-  WeekMoveResult _commitEvent(AppEvent event, WeekDropTarget target) {
-    if (_isUnchangedEventDrop(event, target)) {
-      return const WeekMoveUnchanged();
-    }
-    final resolved = weekResolveDropCommit(event: event, target: target);
-    if (!resolved.accepted) {
-      if (_isUnchangedEventDrop(event, target)) {
-        return const WeekMoveUnchanged();
-      }
+  WeekMoveResult _commitEvent(
+    WeekMoveEventPayload payload,
+    WeekDropTarget target,
+  ) {
+    final event = payload.event;
+    final intervalIndex = payload.intervalIndex;
+    if (!weekEventMayDrop(event)) {
       return const WeekMoveRejected();
+    }
+    if (target.isAllDayHost || target.minutesOfDay == null) {
+      final resolved = weekResolveDropCommit(event: event, target: target);
+      if (!resolved.accepted) {
+        return const WeekMoveRejected();
+      }
+      return WeekMoveEventMoved(
+        event: event,
+        date: resolved.date,
+        startTime: resolved.startTime,
+        intervalIndex: intervalIndex,
+      );
+    }
+
+    final sourceDate = payload.sourceDate ?? calendarDayKey(event.start);
+    final sourceStart =
+        payload.sourceStartMinutes ?? _windowStartMinutes(event, intervalIndex);
+    final dropMinutes = target.minutesOfDay!;
+    final dayDelta = calendarDayKey(
+      target.date,
+    ).difference(calendarDayKey(sourceDate)).inDays;
+    final clockDelta = dropMinutes - sourceStart;
+
+    if (intervalIndex > 0 && dayDelta == 0) {
+      if (dropMinutes == sourceStart) return const WeekMoveUnchanged();
+      return WeekMoveEventMoved(
+        event: event,
+        date: calendarDayKey(event.start),
+        startTime: timeOfDayFromMinutes(dropMinutes),
+        intervalIndex: intervalIndex,
+      );
+    }
+
+    final newStartDay = calendarDayKey(
+      event.start,
+    ).add(Duration(days: dayDelta));
+    final newStartMinutes = (eventStartMinutesOfDay(event) + clockDelta).clamp(
+      0,
+      24 * 60 - kWeekTimeSnapMinutes,
+    );
+    if (isSameCalendarDay(newStartDay, event.start) &&
+        newStartMinutes == eventStartMinutesOfDay(event)) {
+      return const WeekMoveUnchanged();
     }
     return WeekMoveEventMoved(
       event: event,
-      date: resolved.date,
-      startTime: resolved.startTime,
+      date: newStartDay,
+      startTime: timeOfDayFromMinutes(newStartMinutes),
+      intervalIndex: 0,
     );
-  }
-
-  bool _isUnchangedEventDrop(AppEvent event, WeekDropTarget target) {
-    if (!event.isTimed ||
-        target.isAllDayHost ||
-        target.minutesOfDay == null) {
-      return false;
-    }
-    if (!event.isOnDate(target.date)) return false;
-    return target.minutesOfDay == eventStartMinutesOfDay(event);
   }
 
   WeekMoveResult _commitSlot(WeekGridSlot slot, WeekDropTarget target) {
@@ -219,6 +307,7 @@ class WeekMoveController extends ChangeNotifier {
     preview = null;
     highlightDate = null;
     _grabOffsetMinutes = 0;
+    _grabDurationMinutes = kWeekTimeSnapMinutes;
     _pendingCandidate = null;
     _pendingPointer = null;
     _pendingGlobal = null;
@@ -235,6 +324,7 @@ class WeekMoveController extends ChangeNotifier {
       target: target,
       dragging: draggingEvent,
       draggingSlot: draggingSlot,
+      durationMinutes: _grabDurationMinutes,
     );
     _setVisual(preview: nextPreview, highlight: target?.date);
   }

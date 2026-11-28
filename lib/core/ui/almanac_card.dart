@@ -23,13 +23,16 @@ class AlmanacCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final mobile = AlmanacBreakpoints.isMobile(
+      MediaQuery.sizeOf(context).width,
+    );
     final content = Padding(
       padding: padding ?? AlmanacSpacing.cardPadding,
       child: child,
     );
     final decoration = AlmanacDecor.frostedSurface(
       scheme,
-      elevated: elevated,
+      elevated: elevated && !mobile,
       bordered: bordered,
     );
     final body = onTap == null
@@ -44,12 +47,15 @@ class AlmanacCard extends StatelessWidget {
               child: content,
             ),
           );
+    final painted = DecoratedBox(decoration: decoration, child: body);
+    final clipped = ClipRRect(
+      borderRadius: AlmanacRadius.card,
+      clipBehavior: Clip.hardEdge,
+      child: painted,
+    );
     return Padding(
       padding: margin ?? EdgeInsets.zero,
-      child: DecoratedBox(
-        decoration: decoration,
-        child: ClipRRect(borderRadius: AlmanacRadius.card, child: body),
-      ),
+      child: RepaintBoundary(child: clipped),
     );
   }
 }

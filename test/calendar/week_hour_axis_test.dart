@@ -41,20 +41,8 @@ AppEvent _timed({
 void main() {
   final day = DateTime(2026, 9, 8);
 
-  // ignore: deprecated_member_use_from_same_package
   test('hour cells are tall enough for a finger', () {
     expect(kWeekHourHeight, greaterThanOrEqualTo(48));
-    // ignore: deprecated_member_use_from_same_package
-    expect(weekSquareHourHeight(110), 110);
-  });
-
-  test('all-day uses axis padding hours, not a separate dock', () {
-    // ignore: deprecated_member_use_from_same_package
-    expect(weekAllDayBandHeightForCounts(0), 0);
-    // ignore: deprecated_member_use_from_same_package
-    expect(weekAllDayBandHeightForCounts(1, hourHeight: 100), 0);
-    // ignore: deprecated_member_use_from_same_package
-    expect(weekAllDayBandHeightForCounts(5, hourHeight: 100), 0);
   });
 
   test('weekAllDayReserveHours grows with chip count', () {

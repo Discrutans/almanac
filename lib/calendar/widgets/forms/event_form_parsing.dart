@@ -1,4 +1,5 @@
 import '../../calendar_types.dart';
+import '../../event_domain_state.dart';
 import '../../event_time_utils.dart';
 import '../../../core/localization/app_localizations.dart';
 
@@ -57,11 +58,18 @@ final class EventFormParsing {
     bool forceDefaults = false,
   }) {
     if (!enabled || forceDefaults) {
-      return (work: 25, breakMinutes: 5, error: null);
+      return (
+        work: EventPomodoroState.defaultWorkMinutes,
+        breakMinutes: EventPomodoroState.defaultBreakMinutes,
+        error: null,
+      );
     }
     final work = int.tryParse(workRaw.trim()) ?? 0;
     final breakMinutes = int.tryParse(breakRaw.trim()) ?? 0;
-    if (work < 1 || work > 180 || breakMinutes < 1 || breakMinutes > 180) {
+    if (work < EventPomodoroState.minMinutes ||
+        work > EventPomodoroState.maxMinutes ||
+        breakMinutes < EventPomodoroState.minMinutes ||
+        breakMinutes > EventPomodoroState.maxMinutes) {
       return (work: 0, breakMinutes: 0, error: l10n.invalidPomodoroMinutes);
     }
     return (work: work, breakMinutes: breakMinutes, error: null);

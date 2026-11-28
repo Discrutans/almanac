@@ -1,9 +1,35 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../../data/events/event_overlap.dart';
 import '../../calendar_entry_capabilities.dart';
 import '../../calendar_types.dart';
 import '../../event_time_utils.dart';
+
+/// Vertical create-drag on mouse/stylus only — touch keeps hour-axis scroll.
+final class WeekMouseCreateDragRecognizer extends VerticalDragGestureRecognizer {
+  WeekMouseCreateDragRecognizer({super.debugOwner});
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.touch ||
+        event.kind == PointerDeviceKind.trackpad) {
+      return;
+    }
+    super.addAllowedPointer(event);
+  }
+}
+
+/// Wins the arena on pointer down so the week carousel cannot steal a resize.
+final class WeekImmediatePanGestureRecognizer extends PanGestureRecognizer {
+  WeekImmediatePanGestureRecognizer({super.debugOwner});
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
+  }
+}
 
 /// Единые задержки long-press / drag на недельной сетке.
 const Duration weekDragDelayImmediate = Duration(milliseconds: 380);

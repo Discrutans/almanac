@@ -2,10 +2,15 @@ import 'note_attachment.dart';
 
 /// Pomodoro-состояние, привязанное к [AppEvent].
 final class EventPomodoroState {
+  static const defaultWorkMinutes = 25;
+  static const defaultBreakMinutes = 5;
+  static const minMinutes = 1;
+  static const maxMinutes = 180;
+
   const EventPomodoroState({
     this.enabled = false,
-    this.workMinutes = 25,
-    this.breakMinutes = 5,
+    this.workMinutes = defaultWorkMinutes,
+    this.breakMinutes = defaultBreakMinutes,
     this.completedSessions = 0,
     this.remainingSeconds,
     this.onBreak,
@@ -14,6 +19,8 @@ final class EventPomodoroState {
   });
 
   static const EventPomodoroState disabled = EventPomodoroState();
+
+  static int clampMinutes(int value) => value.clamp(minMinutes, maxMinutes);
 
   final bool enabled;
   final int workMinutes;

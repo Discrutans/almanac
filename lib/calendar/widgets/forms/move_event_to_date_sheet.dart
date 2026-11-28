@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../../../core/ui/almanac_dialogs.dart';
 import '../../../core/ui/almanac_sheets.dart';
 import '../../../core/theme/almanac_tokens.dart';
 
@@ -40,7 +41,7 @@ class _MoveEventToDateBodyState extends State<_MoveEventToDateBody> {
   }
 
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
+    final picked = await showAlmanacDatePicker(
       context: context,
       initialDate: _selectedDate,
       firstDate: DateTime(2000),

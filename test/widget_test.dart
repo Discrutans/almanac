@@ -8,9 +8,19 @@ import 'package:almanac/state/app_providers.dart';
 import 'package:almanac/state/calendar_navigation_notifier.dart';
 
 void main() {
+  Future<void> openMonthDayEvents(WidgetTester tester, String dayLabel) async {
+    await tester.tap(find.text(dayLabel).first);
+    await tester.pumpAndSettle();
+    if (find.text('События выбранной даты').evaluate().isEmpty) {
+      await tester.tap(find.text(dayLabel).first);
+      await tester.pumpAndSettle();
+    }
+  }
+
   Future<void> pumpApp(WidgetTester tester) async {
     final store = await LocalDataStore.openInMemory();
     store.bindPersistence();
+    store.markOnboardingSeen();
 
     await tester.binding.setSurfaceSize(const Size(360, 780));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -37,11 +47,12 @@ void main() {
     expect(find.text('ВС'), findsOneWidget);
   });
 
-  testWidgets('selecting a date in month view opens day actions', (
+  testWidgets('second tap on a selected month day opens day events', (
     tester,
   ) async {
     final store = await LocalDataStore.openInMemory();
     store.bindPersistence();
+    store.markOnboardingSeen();
     store.saveCalendarMode('month');
 
     late ProviderContainer container;
@@ -60,20 +71,20 @@ void main() {
 
     expect(container.read(calendarNavigationProvider).mode, CalendarMode.month);
 
-    await tester.tap(find.text('2').first);
-    await tester.pumpAndSettle();
+    await openMonthDayEvents(tester, '2');
 
     expect(container.read(calendarNavigationProvider).mode, CalendarMode.month);
-    expect(find.text('События дня'), findsNothing);
-    expect(find.text('Открыть неделю'), findsOneWidget);
+    expect(find.text('Открыть неделю'), findsNothing);
     expect(find.text('Добавить'), findsWidgets);
+    expect(find.text('События выбранной даты'), findsOneWidget);
   });
 
-  testWidgets('long-pressing a date in month view opens week view', (
+  testWidgets('long-pressing a date in month view opens date actions', (
     tester,
   ) async {
     final store = await LocalDataStore.openInMemory();
     store.bindPersistence();
+    store.markOnboardingSeen();
     store.saveCalendarMode('month');
 
     late ProviderContainer container;
@@ -93,7 +104,9 @@ void main() {
     await tester.longPress(find.text('2').first);
     await tester.pumpAndSettle();
 
-    expect(container.read(calendarNavigationProvider).mode, CalendarMode.week);
+    expect(container.read(calendarNavigationProvider).mode, CalendarMode.month);
+    expect(find.text('Открыть неделю'), findsOneWidget);
+    expect(find.text('Создать…'), findsOneWidget);
   });
 
   testWidgets(
@@ -102,7 +115,7 @@ void main() {
       final store = await LocalDataStore.openInMemory(seedDemoData: false);
       store.bindPersistence();
       store.saveCalendarMode('month');
-      store.markSwipeActionsHintSeen();
+      store.markOnboardingSeen();
 
       final now = DateTime.now();
       final day = DateTime(now.year, now.month, 2, 11);
@@ -132,12 +145,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('2').first);
-      await tester.pumpAndSettle();
+      await openMonthDayEvents(tester, '2');
 
       expect(find.text('Уникальная встреча месяца'), findsOneWidget);
       expect(find.text('Изменить'), findsNothing);
-      expect(find.text('Открыть неделю'), findsOneWidget);
+      expect(find.text('Открыть неделю'), findsNothing);
       expect(find.text('Добавить'), findsWidgets);
 
       await tester.tap(find.text('Уникальная встреча месяца'));
@@ -151,7 +163,7 @@ void main() {
       await tester.tap(find.text('Изменить'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Сохранить'), findsOneWidget);
+      expect(find.text('Готово'), findsWidgets);
     },
   );
 }

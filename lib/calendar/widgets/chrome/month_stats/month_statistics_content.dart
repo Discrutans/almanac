@@ -8,6 +8,7 @@ class _StatsContent extends StatelessWidget {
     required this.focusedMonth,
     required this.l10n,
     required this.colorScheme,
+    required this.onManageSchedules,
     required this.onManageSavingsGoals,
   });
 
@@ -17,6 +18,7 @@ class _StatsContent extends StatelessWidget {
   final DateTime focusedMonth;
   final AppLocalizations l10n;
   final ColorScheme colorScheme;
+  final VoidCallback onManageSchedules;
   final VoidCallback onManageSavingsGoals;
 
   @override
@@ -33,118 +35,167 @@ class _StatsContent extends StatelessWidget {
         !(showWorkPay &&
             pay.shiftCount == stats.scheduleEvents &&
             stats.personalEvents == 0);
+    final overview = <_StatMetric>[
+      if (!allEventsAreWorkShifts)
+        _StatMetric(
+          icon: Icons.event_outlined,
+          label: l10n.statEvents,
+          value: '${stats.totalEvents}',
+        ),
+      _StatMetric(
+        icon: Icons.calendar_month_outlined,
+        label: l10n.statDaysWithEvents(stats.daysWithEvents, stats.daysInMonth),
+        value:
+            '${l10n.daysRatio(stats.daysWithEvents, stats.daysInMonth)} · $occupancyPercent%',
+        progress: stats.occupancyRatio,
+      ),
+      if (stats.holidayCount > 0)
+        _StatMetric(
+          icon: Icons.star_rounded,
+          label: l10n.statHolidays,
+          value: '${stats.holidayCount}',
+        ),
+      if (stats.noteCount > 0)
+        _StatMetric(
+          icon: Icons.sticky_note_2_outlined,
+          label: l10n.statNotes,
+          value: '${stats.noteCount}',
+        ),
+      if (stats.checklistCount > 0)
+        _StatMetric(
+          icon: Icons.checklist_rtl_outlined,
+          label: l10n.statChecklists,
+          value: '${stats.checklistCount}',
+        ),
+      if (stats.bookingCount > 0)
+        _StatMetric(
+          icon: Icons.event_available_outlined,
+          label: l10n.statBookings,
+          value: '${stats.bookingCount}',
+        ),
+      if (stats.pendingBookingCount > 0)
+        _StatMetric(
+          icon: Icons.hourglass_top_rounded,
+          label: l10n.statPendingBookings,
+          value: '${stats.pendingBookingCount}',
+        ),
+      if (stats.savingsGoalCount > 0)
+        _StatMetric(
+          icon: Icons.savings_outlined,
+          label: l10n.statSavingsGoals,
+          value: '${stats.savingsGoalCount}',
+        ),
+    ];
+    final shiftMetrics = <_StatMetric>[
+      if (pay.shiftCount > 0)
+        _StatMetric(
+          icon: Icons.work_outline,
+          label: l10n.statShifts,
+          value: '${pay.shiftCount}',
+        ),
+      if (pay.skippedShiftCount > 0)
+        _StatMetric(
+          icon: Icons.event_busy_outlined,
+          label: l10n.statSkippedShifts,
+          value: '${pay.skippedShiftCount}',
+        ),
+      if (pay.totalWorkMinutes > 0)
+        _StatMetric(
+          icon: Icons.schedule_outlined,
+          label: l10n.statWorkTime,
+          value: formatWorkHours(pay.totalWorkMinutes),
+        ),
+      if (pay.overtimeMinutes > 0)
+        _StatMetric(
+          icon: Icons.more_time_outlined,
+          label: l10n.statOvertimeTime,
+          value: formatWorkHours(pay.overtimeMinutes),
+        ),
+    ];
+    final categoryBars = <Widget>[
+      if (stats.totalEvents > 0 && stats.personalEvents > 0)
+        _CategoryBar(
+          icon: Icons.person_outline_rounded,
+          label: l10n.categoryPersonal,
+          value: stats.personalEvents,
+          total: stats.totalEvents,
+          color: colorScheme.primary,
+        ),
+      if (stats.totalEvents > 0 && showScheduleCategory)
+        _CategoryBar(
+          icon: Icons.schedule_outlined,
+          label: l10n.categorySchedule,
+          value: stats.scheduleEvents,
+          total: stats.totalEvents,
+          color: colorScheme.tertiary,
+        ),
+      if (stats.checklistProgress != null)
+        _CategoryBar(
+          icon: Icons.checklist_rtl_outlined,
+          label: l10n.categoryChecklists,
+          value: stats.checklistTasksDone,
+          total: stats.checklistTasksTotal,
+          countText: '${stats.checklistTasksDone}/${stats.checklistTasksTotal}',
+          color: colorScheme.secondary,
+        ),
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          spacing: AlmanacSpacing.xs,
-          runSpacing: AlmanacSpacing.xs,
-          children: [
-            if (!allEventsAreWorkShifts)
-              _StatChip(
-                icon: Icons.event_note_outlined,
-                label: l10n.statEvents,
-                value: '${stats.totalEvents}',
-              ),
-            _StatChip(
-              icon: Icons.calendar_view_day_outlined,
-              label: l10n.statDaysWithEvents(
-                stats.daysWithEvents,
-                stats.daysInMonth,
-              ),
-              value: l10n.daysRatio(stats.daysWithEvents, stats.daysInMonth),
-            ),
-            _StatChip(
-              icon: Icons.pie_chart_outline,
-              label: l10n.statOccupancy,
-              value: '$occupancyPercent%',
-            ),
-            if (stats.holidayCount > 0)
-              _StatChip(
-                icon: Icons.celebration_outlined,
-                label: l10n.statHolidays,
-                value: '${stats.holidayCount}',
-              ),
-            if (stats.noteCount > 0)
-              _StatChip(
-                icon: Icons.sticky_note_2_outlined,
-                label: l10n.statNotes,
-                value: '${stats.noteCount}',
-              ),
-            if (stats.checklistCount > 0)
-              _StatChip(
-                icon: Icons.checklist_outlined,
-                label: l10n.statChecklists,
-                value: '${stats.checklistCount}',
-              ),
-            if (stats.bookingCount > 0)
-              _StatChip(
-                icon: Icons.event_available_outlined,
-                label: l10n.statBookings,
-                value: '${stats.bookingCount}',
-              ),
-            if (stats.pendingBookingCount > 0)
-              _StatChip(
-                icon: Icons.hourglass_top_rounded,
-                label: l10n.statPendingBookings,
-                value: '${stats.pendingBookingCount}',
-              ),
-            if (stats.savingsGoalCount > 0)
-              _StatChip(
-                icon: Icons.savings_outlined,
-                label: l10n.statSavingsGoals,
-                value: '${stats.savingsGoalCount}',
-              ),
-          ],
-        ),
+        _MetricGrid(metrics: overview),
+        if (stats.busiestDay != null) ...[
+          const SizedBox(height: AlmanacSpacing.sm),
+          _FactRow(
+            icon: Icons.local_fire_department_outlined,
+            text: l10n.busiestDay(stats.busiestDay!, stats.busiestDayCount),
+          ),
+        ],
+        if (stats.maxWeeklyCount > 0) ...[
+          const SizedBox(height: AlmanacSpacing.md),
+          _WeekBars(counts: stats.weeklyCounts, maxCount: stats.maxWeeklyCount),
+        ],
         if (showWorkPay) ...[
           const SizedBox(height: AlmanacSpacing.md),
-          Text(
-            l10n.workPayTitle,
-            style: Theme.of(
-              context,
-            ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+          _SectionHeader(
+            title: l10n.workPayTitle,
+            action: TextButton(
+              onPressed: onManageSchedules,
+              child: Text(
+                l10n.entryKindWorkSchedule,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ),
           const SizedBox(height: AlmanacSpacing.xs),
-          _UnifiedStatGroup(
-            metrics: [
-              if (pay.shiftCount > 0)
-                _StatMetric(
-                  icon: Icons.work_outline,
-                  label: l10n.statShifts,
-                  value: pay.skippedShiftCount > 0
-                      ? l10n.paySummaryShifts(
-                          pay.shiftCount,
-                          pay.skippedShiftCount,
-                        )
-                      : '${pay.shiftCount}',
-                ),
-              if (pay.totalWorkMinutes > 0)
-                _StatMetric(
-                  icon: Icons.schedule_outlined,
-                  label: l10n.statWorkTime,
-                  value: formatWorkHours(pay.totalWorkMinutes),
-                ),
-              if (pay.overtimeMinutes > 0)
-                _StatMetric(
-                  icon: Icons.more_time_outlined,
-                  label: l10n.statOvertimeTime,
-                  value: formatWorkHours(pay.overtimeMinutes),
-                ),
-            ],
-            detailLines: pay.hasPayConfigured
-                ? _WorkPayBreakdown(
-                    pay: pay,
-                    schedules: schedules,
-                    focusedMonth: focusedMonth,
-                    l10n: l10n,
-                  ).buildLines()
-                : null,
-            detailTitle: l10n.paySummaryDetails,
-          ),
-          if (!pay.hasPayConfigured && pay.totalWorkMinutes > 0) ...[
-            const SizedBox(height: AlmanacSpacing.xxs),
+          if (pay.hasPayConfigured) ...[
+            _HeroAmount(
+              label: l10n.paySummaryTotal,
+              value: formatMoney(pay.totalPay),
+            ),
+            const SizedBox(height: AlmanacSpacing.xs),
+          ],
+          _MetricGrid(metrics: shiftMetrics),
+          if (pay.hasPayConfigured) ...[
+            const SizedBox(height: AlmanacSpacing.sm),
+            Text(
+              l10n.paySummaryDetails,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: AlmanacSpacing.xs),
+            _PayDetailList(
+              lines: _WorkPayBreakdown(
+                pay: pay,
+                schedules: schedules,
+                focusedMonth: focusedMonth,
+                l10n: l10n,
+              ).buildLines(),
+            ),
+          ] else if (pay.totalWorkMinutes > 0) ...[
+            const SizedBox(height: AlmanacSpacing.sm),
             Text(
               l10n.payRatesNotConfigured,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -155,76 +206,30 @@ class _StatsContent extends StatelessWidget {
         ],
         if (savingsPlans.isNotEmpty) ...[
           const SizedBox(height: AlmanacSpacing.md),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  l10n.savingsSectionTitle,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-                ),
+          _SectionHeader(
+            title: l10n.savingsSectionTitle,
+            action: TextButton(
+              onPressed: onManageSavingsGoals,
+              child: Text(
+                l10n.manageSavingsGoals,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              TextButton(
-                onPressed: onManageSavingsGoals,
-                child: Text(l10n.manageSavingsGoals),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: AlmanacSpacing.xs),
           for (final plan in savingsPlans) ...[
             if (plan != savingsPlans.first)
-              const SizedBox(height: AlmanacSpacing.xs),
+              const SizedBox(height: AlmanacSpacing.sm),
             _SavingsGoalStats(plan: plan, l10n: l10n),
           ],
         ],
-        if (stats.busiestDay != null) ...[
-          const SizedBox(height: AlmanacSpacing.sm),
-          Text(
-            l10n.busiestDay(stats.busiestDay!, stats.busiestDayCount),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-        if (stats.checklistProgress != null ||
-            (stats.totalEvents > 0 &&
-                (stats.personalEvents > 0 || showScheduleCategory))) ...[
-          const SizedBox(height: AlmanacSpacing.sm),
-          Wrap(
-            spacing: AlmanacSpacing.xs,
-            runSpacing: AlmanacSpacing.xs,
-            children: [
-              if (stats.totalEvents > 0) ...[
-                if (stats.personalEvents > 0)
-                  _StatCategoryChip(
-                    icon: Icons.person_outline_rounded,
-                    label: l10n.categoryPersonal,
-                    value: stats.personalEvents,
-                    total: stats.totalEvents,
-                    color: colorScheme.primary,
-                  ),
-                if (showScheduleCategory)
-                  _StatCategoryChip(
-                    icon: Icons.schedule_outlined,
-                    label: l10n.categorySchedule,
-                    value: stats.scheduleEvents,
-                    total: stats.totalEvents,
-                    color: colorScheme.tertiary,
-                  ),
-              ],
-              if (stats.checklistProgress != null)
-                _StatCategoryChip(
-                  icon: Icons.checklist_rtl_outlined,
-                  label: l10n.categoryChecklists,
-                  value: stats.checklistTasksDone,
-                  total: stats.checklistTasksTotal,
-                  countText:
-                      '${stats.checklistTasksDone}/${stats.checklistTasksTotal}',
-                  color: colorScheme.secondary,
-                ),
-            ],
-          ),
+        if (categoryBars.isNotEmpty) ...[
+          const SizedBox(height: AlmanacSpacing.md),
+          for (var i = 0; i < categoryBars.length; i++) ...[
+            if (i > 0) const SizedBox(height: AlmanacSpacing.sm),
+            categoryBars[i],
+          ],
         ],
         if (stats.totalEvents == 0)
           Padding(
@@ -254,55 +259,51 @@ class _WorkPayBreakdown {
   final DateTime focusedMonth;
   final AppLocalizations l10n;
 
-  List<String> buildLines() {
+  List<_PayLine> buildLines() {
     final paidSchedules = activePaidSchedules(
       schedules: schedules,
       summary: pay,
     );
-    final lines = <String>[];
-
-    if (paidSchedules.length == 1) {
-      final schedule = paidSchedules.first;
-      lines.addAll(_linesForSchedule(schedule));
-    } else {
-      lines.addAll(_aggregateLines());
-    }
-
-    if (pay.hasPayConfigured && pay.vatAmount <= 0) {
-      lines.add('${l10n.statNetEarnings}: ${formatMoney(pay.totalPay)}');
-    }
+    final lines = <_PayLine>[
+      if (paidSchedules.length == 1)
+        ..._linesForSchedule(paidSchedules.first)
+      else
+        ..._aggregateLines(),
+    ];
 
     return lines;
   }
 
-  List<String> _aggregateLines() {
-    final lines = <String>[];
+  List<_PayLine> _aggregateLines() {
+    final lines = <_PayLine>[];
     if (pay.regularPay > 0) {
-      lines.add('${l10n.statRegularPay}: ${formatMoney(pay.regularPay)}');
+      lines.add(_PayLine(l10n.statRegularPay, formatMoney(pay.regularPay)));
     }
     if (pay.overtimeMinutes > 0) {
       final otHours = formatWorkHours(pay.overtimeMinutes);
       if (pay.overtimePay > 0) {
         lines.add(
-          '${l10n.statOvertimeTime}: $otHours · ${formatMoney(pay.overtimePay)}',
+          _PayLine(
+            l10n.statOvertimeTime,
+            '$otHours · ${formatMoney(pay.overtimePay)}',
+          ),
         );
       } else {
-        lines.add('${l10n.statOvertimeTime}: $otHours');
+        lines.add(_PayLine(l10n.statOvertimeTime, otHours));
       }
     }
     if (pay.monthlyPay > 0) {
-      lines.add('${l10n.statMonthlyPay}: ${formatMoney(pay.monthlyPay)}');
+      lines.add(_PayLine(l10n.statMonthlyPay, formatMoney(pay.monthlyPay)));
     }
     if (pay.bonusPay > 0) {
-      lines.add(l10n.payBreakdownBonus(formatMoney(pay.bonusPay)));
+      lines.add(_PayLine(l10n.statBonusPay, formatMoney(pay.bonusPay)));
     }
     if (pay.vatAmount > 0) {
-      lines.add(
-        l10n.payBreakdownVat(
-          formatMoney(pay.grossPay),
-          _formatPercent(_aggregateVatPercent()),
-          formatMoney(pay.vatAmount),
-          formatMoney(pay.totalPay),
+      lines.addAll(
+        _vatLines(
+          gross: pay.grossPay,
+          percent: _aggregateVatPercent(),
+          vat: pay.vatAmount,
         ),
       );
     }
@@ -321,8 +322,22 @@ class _WorkPayBreakdown {
     return value.toStringAsFixed(1).replaceAll('.', ',');
   }
 
-  List<String> _linesForSchedule(CyclicWorkSchedule schedule) {
-    final lines = <String>[];
+  List<_PayLine> _vatLines({
+    required double gross,
+    required double percent,
+    required double vat,
+  }) {
+    return [
+      _PayLine(l10n.statBaseEarnings, formatMoney(gross)),
+      _PayLine(
+        l10n.paySummaryVatLabel(_formatPercent(percent)),
+        '−${formatMoney(vat)}',
+      ),
+    ];
+  }
+
+  List<_PayLine> _linesForSchedule(CyclicWorkSchedule schedule) {
+    final lines = <_PayLine>[];
     final rateLabel = l10n.payRateLabel(schedule.payMode);
 
     switch (schedule.payMode) {
@@ -330,24 +345,46 @@ class _WorkPayBreakdown {
         final hourly = schedule.hourlyRate ?? 0;
         if (hourly > 0 && pay.regularMinutes > 0) {
           lines.add(
-            '$rateLabel: ${l10n.payBreakdownRegularHourly(formatWorkHours(pay.regularMinutes), '${hourly.toStringAsFixed(0)} ₽/ч', formatMoney(pay.regularPay))}',
+            _PayLine(
+              rateLabel,
+              l10n.payBreakdownRegularHourly(
+                formatWorkHours(pay.regularMinutes),
+                '${hourly.toStringAsFixed(0)} ₽/ч',
+                formatMoney(pay.regularPay),
+              ),
+            ),
           );
         }
         if (pay.overtimeMinutes > 0) {
           final otHours = formatWorkHours(pay.overtimeMinutes);
           if (pay.overtimePay > 0 && hourly > 0) {
             lines.add(
-              '${l10n.statOvertimeTime}: ${l10n.payBreakdownOvertime(otHours, '${hourly.toStringAsFixed(0)} ₽/ч', _formatMultiplier(schedule.overtimeMultiplier), formatMoney(pay.overtimePay))}',
+              _PayLine(
+                l10n.statOvertimeTime,
+                l10n.payBreakdownOvertime(
+                  otHours,
+                  '${hourly.toStringAsFixed(0)} ₽/ч',
+                  _formatMultiplier(schedule.overtimeMultiplier),
+                  formatMoney(pay.overtimePay),
+                ),
+              ),
             );
           } else {
-            lines.add('${l10n.statOvertimeTime}: $otHours');
+            lines.add(_PayLine(l10n.statOvertimeTime, otHours));
           }
         }
       case PayRateMode.daily:
         final daily = schedule.dailyRate ?? 0;
         if (daily > 0 && pay.shiftCount > 0) {
           lines.add(
-            '$rateLabel: ${l10n.payBreakdownDaily(pay.shiftCount, '${daily.toStringAsFixed(0)} ₽', formatMoney(pay.regularPay))}',
+            _PayLine(
+              rateLabel,
+              l10n.payBreakdownDaily(
+                pay.shiftCount,
+                '${daily.toStringAsFixed(0)} ₽',
+                formatMoney(pay.regularPay),
+              ),
+            ),
           );
         }
         if (pay.overtimeMinutes > 0) {
@@ -355,14 +392,25 @@ class _WorkPayBreakdown {
           final otHours = formatWorkHours(pay.overtimeMinutes);
           if (pay.overtimePay > 0 && hourly > 0) {
             lines.add(
-              '${l10n.statOvertimeTime}: ${l10n.payBreakdownOvertime(otHours, '${hourly.toStringAsFixed(0)} ₽/ч', _formatMultiplier(schedule.overtimeMultiplier), formatMoney(pay.overtimePay))}',
+              _PayLine(
+                l10n.statOvertimeTime,
+                l10n.payBreakdownOvertime(
+                  otHours,
+                  '${hourly.toStringAsFixed(0)} ₽/ч',
+                  _formatMultiplier(schedule.overtimeMultiplier),
+                  formatMoney(pay.overtimePay),
+                ),
+              ),
             );
           } else if (pay.overtimePay > 0) {
             lines.add(
-              '${l10n.statOvertimeTime}: $otHours · ${formatMoney(pay.overtimePay)}',
+              _PayLine(
+                l10n.statOvertimeTime,
+                '$otHours · ${formatMoney(pay.overtimePay)}',
+              ),
             );
           } else {
-            lines.add('${l10n.statOvertimeTime}: $otHours');
+            lines.add(_PayLine(l10n.statOvertimeTime, otHours));
           }
         }
       case PayRateMode.monthly:
@@ -380,28 +428,36 @@ class _WorkPayBreakdown {
             monthEnd,
           );
           lines.add(
-            '$rateLabel: ${l10n.payBreakdownMonthly(pay.shiftCount, expected, formatMoney(pay.monthlyPay))}',
+            _PayLine(
+              rateLabel,
+              l10n.payBreakdownMonthly(
+                pay.shiftCount,
+                expected,
+                formatMoney(pay.monthlyPay),
+              ),
+            ),
           );
         }
         if (pay.overtimeMinutes > 0) {
           lines.add(
-            '${l10n.statOvertimeTime}: ${formatWorkHours(pay.overtimeMinutes)}',
+            _PayLine(
+              l10n.statOvertimeTime,
+              formatWorkHours(pay.overtimeMinutes),
+            ),
           );
         }
     }
 
     final slice = pay.breakdownFor(schedule);
     if (slice.bonusPay > 0) {
-      lines.add(l10n.payBreakdownBonus(formatMoney(slice.bonusPay)));
+      lines.add(_PayLine(l10n.statBonusPay, formatMoney(slice.bonusPay)));
     }
     if (slice.vatAmount > 0) {
-      final vatPercent = schedule.vatPercent ?? 0;
-      lines.add(
-        l10n.payBreakdownVat(
-          formatMoney(slice.grossPay),
-          _formatPercent(vatPercent),
-          formatMoney(slice.vatAmount),
-          formatMoney(slice.totalPay),
+      lines.addAll(
+        _vatLines(
+          gross: slice.grossPay,
+          percent: schedule.vatPercent ?? 0,
+          vat: slice.vatAmount,
         ),
       );
     }

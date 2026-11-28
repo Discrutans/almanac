@@ -103,27 +103,32 @@ class _BookingOfferFormBodyState extends State<_BookingOfferFormBody> {
         children: [
           for (final field in widget.fields) ...[
             if (field.isSelect)
-              DropdownButtonFormField<String>(
-                initialValue: _selectValues[field.id],
+              InputDecorator(
                 decoration: InputDecoration(labelText: field.label),
-                items: [
-                  for (final option in field.options)
-                    DropdownMenuItem(value: option, child: Text(option)),
-                ],
-                onChanged: (value) {
-                  if (value == null) return;
-                  setState(() => _selectValues[field.id] = value);
-                },
+                child: RadioGroup<String>(
+                  groupValue: _selectValues[field.id],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() => _selectValues[field.id] = value);
+                  },
+                  child: Column(
+                    children: [
+                      for (final option in field.options)
+                        RadioListTile<String>(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(option),
+                          value: option,
+                        ),
+                    ],
+                  ),
+                ),
               )
             else
               TextField(
                 controller: _controllers[field.id],
-                keyboardType: field.isPhone
-                    ? TextInputType.phone
-                    : TextInputType.text,
-                textCapitalization: field.isPhone
-                    ? TextCapitalization.none
-                    : TextCapitalization.sentences,
+                keyboardType: TextInputType.text,
+                textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(labelText: field.label),
               ),
             const SizedBox(height: AlmanacSpacing.sm),

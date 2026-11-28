@@ -59,7 +59,17 @@ server/data/*.json
 # Accidental npm leftovers
 node_modules/
 package-lock.json
+functions/node_modules/
 
 # Android upload key (never commit)
 android/key.properties
 android/keystore/
+
+# Firebase client configs (use *.example in repo)
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+macos/Runner/GoogleService-Info.plist
+lib/firebase_options.dart
+firebase/client.json
+google-services.json
+GoogleService-Info.plist

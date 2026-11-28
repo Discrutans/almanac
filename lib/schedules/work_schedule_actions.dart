@@ -1,7 +1,60 @@
 part of 'work_schedule_sheet.dart';
 
 mixin _WorkScheduleActions on ConsumerState<WorkScheduleSheet> {
+  var _formOpen = false;
+  CyclicWorkSchedule? _formExisting;
+
   void _reload() => setState(() {});
+
+  void _closeScheduleForm() {
+    setState(() {
+      _formOpen = false;
+      _formExisting = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onFormOpenChanged?.call(false, editing: false);
+    });
+  }
+
+  Future<void> _persistSchedule(
+    ContextProfile profile,
+    CyclicWorkSchedule? existing,
+    _ScheduleFormResult result,
+  ) async {
+    if (result.title.isEmpty) return;
+    final scheduleRepo = ref.read(cyclicWorkScheduleRepositoryProvider);
+    final schedule = CyclicWorkSchedule(
+      id: existing?.id ?? 'sched-${DateTime.now().microsecondsSinceEpoch}',
+      profileId: profile.id,
+      title: result.title,
+      kind: result.kind,
+      rrule: result.rrule,
+      cycleStartDate: result.cycleStartDate,
+      workDays: result.workDays,
+      restDays: result.restDays,
+      startTime: result.startTime,
+      endTime: result.endTime,
+      extraIntervals: result.extraIntervals,
+      colorValue: result.color.toARGB32(),
+      payMode: result.payMode,
+      hourlyRate: result.hourlyRate,
+      dailyRate: result.dailyRate,
+      monthlyRate: result.monthlyRate,
+      standardHoursPerShift: result.standardHoursPerShift,
+      overtimeMultiplier: result.overtimeMultiplier,
+      breakMinutes: result.breakMinutes,
+      bonusPercent: result.bonusPercent,
+      bonusAmount: result.bonusAmount,
+      vatPercent: result.vatPercent,
+    );
+    if (existing == null) {
+      scheduleRepo.add(schedule);
+    } else {
+      scheduleRepo.update(profileId: profile.id, schedule: schedule);
+    }
+    ref.read(schedulesVersionProvider.notifier).state++;
+  }
 
   Future<void> _deleteSchedule(
     BuildContext context,
@@ -47,55 +100,31 @@ mixin _WorkScheduleActions on ConsumerState<WorkScheduleSheet> {
     ContextProfile profile, {
     CyclicWorkSchedule? existing,
   }) async {
-    final l10n = AppLocalizations.of(context);
-    final scheduleRepo = ref.read(cyclicWorkScheduleRepositoryProvider);
+    if (widget.embedded) {
+      setState(() {
+        _formOpen = true;
+        _formExisting = existing;
+      });
+      final editing = existing != null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        widget.onFormOpenChanged?.call(true, editing: editing);
+      });
+      return;
+    }
 
+    final l10n = AppLocalizations.of(context);
     await showAlmanacSheet<void>(
       context: context,
       placement: widget.placement,
       title: existing != null ? l10n.editScheduleTitle : l10n.newScheduleTitle,
+      size: AlmanacPanelSize.cover,
+      scrollable: true,
       child: _ScheduleFormDialog(
         existing: existing,
-        onPersist: (result) async {
-          if (result.title.isEmpty) return;
-
-          final schedule = CyclicWorkSchedule(
-            id:
-                existing?.id ??
-                'sched-${DateTime.now().microsecondsSinceEpoch}',
-            profileId: profile.id,
-            title: result.title,
-            kind: result.kind,
-            rrule: result.rrule,
-            cycleStartDate: result.cycleStartDate,
-            workDays: result.workDays,
-            restDays: result.restDays,
-            startTime: result.startTime,
-            endTime: result.endTime,
-            colorValue: result.color.toARGB32(),
-            payMode: result.payMode,
-            hourlyRate: result.hourlyRate,
-            dailyRate: result.dailyRate,
-            monthlyRate: result.monthlyRate,
-            standardHoursPerShift: result.standardHoursPerShift,
-            overtimeMultiplier: result.overtimeMultiplier,
-            breakMinutes: result.breakMinutes,
-            bonusPercent: result.bonusPercent,
-            bonusAmount: result.bonusAmount,
-            vatPercent: result.vatPercent,
-          );
-
-          if (existing == null) {
-            scheduleRepo.add(schedule);
-          } else {
-            scheduleRepo.update(profileId: profile.id, schedule: schedule);
-          }
-
-          ref.read(schedulesVersionProvider.notifier).state++;
-        },
+        onPersist: (result) => _persistSchedule(profile, existing, result),
       ),
     );
-
     _reload();
   }
 

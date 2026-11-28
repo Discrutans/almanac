@@ -8,6 +8,11 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val googleServicesFile = file("google-services.json")
+if (googleServicesFile.exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
@@ -15,7 +20,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.example.almanac"
+    namespace = "com.discrutans.almanac"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -30,8 +35,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.almanac"
+        applicationId = "com.discrutans.almanac"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -39,8 +43,11 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        manifestPlaceholders["deepLinkHost"] =
+        val deepLinkHost =
             project.findProperty("ALMANAC_DEEP_LINK_HOST")?.toString() ?: "localhost"
+        manifestPlaceholders["deepLinkHost"] = deepLinkHost
+        manifestPlaceholders["deepLinkAutoVerify"] =
+            if (deepLinkHost.equals("localhost", ignoreCase = true)) "false" else "true"
     }
 
     signingConfigs {

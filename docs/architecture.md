@@ -14,7 +14,7 @@ Almanac — offline-first календарь на Flutter. Основной пу
 | UI | Flutter 3, Material 3, `go_router`, кастомные токены `AlmanacSpacing` / `AlmanacGap` |
 | Состояние | Riverpod (`lib/state/`) |
 | Календарный виджет | `kalender` |
-| Локальные данные | SQLite (`sqlite3`) snapshot `almanac.db`; in-memory репозитории + persist |
+| Локальные данные | SQLite (`sqlite3`) snapshot `almanac.db` на VM/mobile; на web — `localStorage` (`almanac_snapshot`); in-memory репозитории + persist |
 | Повторения | пакет `rrule` |
 | Сеть | `http`, `web_socket_channel` |
 | Уведомления | `flutter_local_notifications` + `flutter_timezone` |
@@ -28,7 +28,7 @@ Almanac — offline-first календарь на Flutter. Основной пу
 ```
 almanac/
 ├── lib/
-│   ├── main.dart              # bootstrap: SQLite, guards, reminders
+│   ├── main.dart              # bootstrap: snapshot store, guards, reminders
 │   ├── app/                   # AlmanacApp, тема профиля
 │   ├── core/                  # theme, router, config, l10n, UI-kit, error guards
 │   ├── calendar/              # экраны, виды, формы, ICS

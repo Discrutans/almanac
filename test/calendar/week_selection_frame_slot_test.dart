@@ -45,4 +45,37 @@ void main() {
     expect(body.height, lessThan(axis.totalHeight * 0.2));
     expect(body.height, greaterThanOrEqualTo(kWeekHourMinEventHeight));
   });
+
+  testWidgets('selection frame clear button dismisses the slot', (tester) async {
+    final axis = WeekHourAxis.fromEvents(
+      events: const [],
+      hideEmptyHours: false,
+      expanded: true,
+      hourHeight: 48,
+    );
+    var cleared = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: axis.totalHeight,
+            width: 200,
+            child: WeekSelectionFrame(
+              axis: axis,
+              startMinutes: 10 * 60,
+              endMinutes: 11 * 60,
+              color: Colors.teal,
+              onClear: () => cleared = true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+    expect(cleared, isTrue);
+  });
 }

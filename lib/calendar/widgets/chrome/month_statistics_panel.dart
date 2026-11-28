@@ -4,7 +4,7 @@ import '../../../data/profiles/context_profile.dart';
 import '../../../finance/savings_calculator.dart';
 import '../../../finance/savings_goal_types.dart';
 import '../../../core/localization/app_localizations.dart';
-import '../../../finance/savings_goals_sheet.dart';
+import 'planning_workspace.dart';
 import '../../../state/app_providers.dart';
 import '../../../core/theme/almanac_tokens.dart';
 import '../../../core/ui/almanac_card.dart';
@@ -16,6 +16,7 @@ import '../../../finance/work_pay_calculator.dart';
 part 'month_stats/month_statistics_content.dart';
 part 'month_stats/month_statistics_widgets.dart';
 
+/// Проверено 2026-11-04: не менять без явного запроса.
 /// Панель статистики под месячной сеткой (всегда развёрнута).
 class MonthStatisticsPanel extends ConsumerWidget {
   const MonthStatisticsPanel({
@@ -46,30 +47,33 @@ class MonthStatisticsPanel extends ConsumerWidget {
     );
 
     return AlmanacCard(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.only(bottom: AlmanacSpacing.xxs),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: AlmanacSpacing.xxs),
-              child: Text(
+      child: SizedBox.expand(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: AlmanacSpacing.xxs),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
                 l10n.statsTitle(focusedMonth.month),
                 style: Theme.of(
                   context,
                 ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
               ),
-            ),
-            _StatsContent(
-              stats: stats,
-              schedules: schedules,
-              savingsPlans: savingsPlans,
-              focusedMonth: focusedMonth,
-              l10n: l10n,
-              colorScheme: colorScheme,
-              onManageSavingsGoals: () => SavingsGoalsSheet.show(context),
-            ),
-          ],
+              const SizedBox(height: AlmanacSpacing.sm),
+              _StatsContent(
+                stats: stats,
+                schedules: schedules,
+                savingsPlans: savingsPlans,
+                focusedMonth: focusedMonth,
+                l10n: l10n,
+                colorScheme: colorScheme,
+                onManageSchedules: () =>
+                    requestPlanningWorkspace(ref, PlanningSegment.schedule),
+                onManageSavingsGoals: () =>
+                    requestPlanningWorkspace(ref, PlanningSegment.savings),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -13,7 +13,9 @@ import 'week_move_types.dart';
 import 'week_selection_frame.dart';
 import 'week_ui_tokens.dart';
 
+/// Проверено 2026-11-04: не менять без явного запроса.
 /// Hold-to-move + drop preview over the **timed** viewport (no date strip).
+/// Тень посадки в том же Stack, что и ячейки — не OverlayPortal.
 class WeekTimedDragLayer extends StatefulWidget {
   const WeekTimedDragLayer({
     super.key,
@@ -29,6 +31,7 @@ class WeekTimedDragLayer extends StatefulWidget {
     required this.child,
     this.horizontalScroll,
     this.enabled = true,
+    this.leftInset = 0,
   });
 
   final WeekMoveController move;
@@ -42,6 +45,7 @@ class WeekTimedDragLayer extends StatefulWidget {
   final ValueChanged<Offset> onDragPointer;
   final ValueChanged<WeekMoveResult> onResult;
   final bool enabled;
+  final double leftInset;
   final Widget child;
 
   @override
@@ -110,10 +114,11 @@ class _WeekTimedDragLayerState extends State<WeekTimedDragLayer>
 
   void _onMoveChanged() {
     final active = widget.move.active;
-    if (active == _wasActive) return;
-    _wasActive = active;
-    final pin = active ? widget.move.payload?.pinMinutes : null;
-    widget.onActiveChanged(active, pin);
+    if (active != _wasActive) {
+      _wasActive = active;
+      final pin = active ? widget.move.payload?.pinMinutes : null;
+      widget.onActiveChanged(active, pin);
+    }
   }
 
   @override
@@ -141,14 +146,14 @@ class _WeekTimedDragLayerState extends State<WeekTimedDragLayer>
 
   WeekHoldMoveRecognizer _createRecognizer() {
     return WeekHoldMoveRecognizer(
-      delay: const Duration(milliseconds: 380),
-      resolveDelay: () =>
-          widget.move.pendingDelay ?? const Duration(milliseconds: 380),
-      allowPointer: (pointer) {
-        return widget.move.pendingPointer == pointer &&
-            widget.move.hasPendingCandidate;
-      },
-    )
+        delay: const Duration(milliseconds: 380),
+        resolveDelay: () =>
+            widget.move.pendingDelay ?? const Duration(milliseconds: 380),
+        allowPointer: (pointer) {
+          return widget.move.pendingPointer == pointer &&
+              widget.move.hasPendingCandidate;
+        },
+      )
       ..onHoldAccepted = _onHoldAccepted
       ..onHoldRejected = _onHoldRejected
       ..onPointerMove = _onRecognizerMove
@@ -163,7 +168,7 @@ class _WeekTimedDragLayerState extends State<WeekTimedDragLayer>
     if (candidate == null) return;
     final global = widget.move.pendingGlobal ?? origin;
     widget.move.start(candidate, global: global);
-    unawaited(HapticFeedback.mediumImpact());
+    unawaited(HapticFeedback.lightImpact());
   }
 
   void _onHoldRejected() {
@@ -204,78 +209,82 @@ class _WeekTimedDragLayerState extends State<WeekTimedDragLayer>
       return WeekMoveScope(controller: widget.move, child: widget.child);
     }
 
-    final listenables = <Listenable>[widget.move, widget.timedScroll];
     final horizontal = widget.horizontalScroll;
-    if (horizontal != null) listenables.add(horizontal);
 
     return WeekMoveScope(
       controller: widget.move,
-      child: Focus(
-        onKeyEvent: _onKeyEvent,
-        child: RawGestureDetector(
-        gestures: {
-          WeekHoldMoveRecognizer:
-              GestureRecognizerFactoryWithHandlers<WeekHoldMoveRecognizer>(
-            () {
-              _recognizer ??= _createRecognizer();
-              return _recognizer!;
-            },
-            (_) {},
-          ),
-        },
-        behavior: HitTestBehavior.deferToChild,
-        child: ListenableBuilder(
-          listenable: Listenable.merge(listenables),
-          builder: (context, _) {
-            return LayoutBuilder(
-              builder: (context, constraints) {
-                final preview = widget.move.preview;
-                final highlight = widget.move.highlightDate;
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    widget.child,
-                    if (highlight != null)
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: _WeekColumnHighlightOverlay(
-                            highlightDate: highlight,
-                            dates: widget.dates,
-                            columnWidth: widget.columnWidth,
-                            horizontalScroll: horizontal,
-                            timedScroll: widget.timedScroll,
-                            viewportHeight: constraints.maxHeight,
-                            bodyHeight:
-                                widget.allDayHeight + widget.axis.totalHeight,
-                            allDayHeight: widget.allDayHeight,
-                            axisHeight: widget.axis.totalHeight,
-                          ),
-                        ),
-                      ),
-                    if (preview != null)
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: WeekDropPreviewOverlay(
-                            preview: preview,
-                            axis: widget.axis,
-                            dates: widget.dates,
-                            columnWidth: widget.columnWidth,
-                            timedScroll: widget.timedScroll,
-                            horizontalScroll: horizontal,
-                            viewportHeight: constraints.maxHeight,
-                            bodyHeight:
-                                widget.allDayHeight + widget.axis.totalHeight,
-                            allDayHeight: widget.allDayHeight,
-                          ),
-                        ),
-                      ),
-                  ],
-                );
+      child: ListenableBuilder(
+        listenable: widget.move,
+        child: widget.child,
+        builder: (context, grid) {
+          return Focus(
+            onKeyEvent: _onKeyEvent,
+            child: RawGestureDetector(
+              gestures: {
+                WeekHoldMoveRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                      WeekHoldMoveRecognizer
+                    >(() {
+                      _recognizer ??= _createRecognizer();
+                      return _recognizer!;
+                    }, (_) {}),
               },
-            );
-          },
-        ),
-        ),
+              behavior: HitTestBehavior.deferToChild,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final highlight = widget.move.highlightDate;
+                  final preview = widget.move.preview;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      grid!,
+                      if (highlight != null)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: _WeekColumnHighlightOverlay(
+                              highlightDate: highlight,
+                              dates: widget.dates,
+                              columnWidth: widget.columnWidth,
+                              leftInset: widget.leftInset,
+                              horizontalScroll: horizontal,
+                              timedScroll: widget.timedScroll,
+                              viewportHeight: constraints.maxHeight,
+                              bodyHeight:
+                                  widget.allDayHeight +
+                                  widget.axis.totalHeight,
+                              allDayHeight: widget.allDayHeight,
+                              axisHeight: widget.axis.totalHeight,
+                              hourHeight: widget.axis.hourHeight,
+                            ),
+                          ),
+                        ),
+                      if (preview != null)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: WeekDropPreviewOverlay(
+                              preview: preview,
+                              axis: widget.axis,
+                              dates: widget.dates,
+                              columnWidth: widget.columnWidth,
+                              leftInset: widget.leftInset,
+                              timedScroll: widget.timedScroll,
+                              horizontalScroll: horizontal,
+                              viewportHeight: constraints.maxHeight,
+                              bodyHeight:
+                                  widget.allDayHeight +
+                                  widget.axis.totalHeight,
+                              allDayHeight: widget.allDayHeight,
+                              lifted: true,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -291,7 +300,9 @@ class _WeekColumnHighlightOverlay extends StatelessWidget {
     required this.bodyHeight,
     required this.allDayHeight,
     required this.axisHeight,
+    required this.hourHeight,
     this.horizontalScroll,
+    this.leftInset = 0,
   });
 
   final DateTime highlightDate;
@@ -303,6 +314,8 @@ class _WeekColumnHighlightOverlay extends StatelessWidget {
   final double bodyHeight;
   final double allDayHeight;
   final double axisHeight;
+  final double hourHeight;
+  final double leftInset;
 
   @override
   Widget build(BuildContext context) {
@@ -324,20 +337,24 @@ class _WeekColumnHighlightOverlay extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Positioned(
-            left: index * columnWidth - hOffset,
-            width: columnWidth,
-            top: allDayHeight,
-            height: axisHeight,
+            left:
+                leftInset + index * columnWidth - hOffset + kWeekHourCellInset,
+            width: (columnWidth - 2 * kWeekHourCellInset).clamp(
+              0.0,
+              columnWidth,
+            ),
+            top: allDayHeight + kWeekHourCellInset,
+            height: (axisHeight - 2 * kWeekHourCellInset).clamp(
+              0.0,
+              axisHeight,
+            ),
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: scheme.primary.withValues(
                   alpha: WeekUiTokens.dropHighlightFillAlpha,
                 ),
-                border: Border(
-                  top: BorderSide(
-                    color: scheme.primary.withValues(alpha: 0.5),
-                    width: WeekUiTokens.dropHighlightBorderWidth,
-                  ),
+                borderRadius: BorderRadius.circular(
+                  weekHourCellRadiusFor(hourHeight - 2 * kWeekHourCellInset),
                 ),
               ),
             ),
@@ -348,7 +365,8 @@ class _WeekColumnHighlightOverlay extends StatelessWidget {
   }
 }
 
-/// Landing contour in the same coordinate space as [weekDropTargetAt].
+/// Проверено 2026-11-04: не менять без явного запроса.
+/// Тень посадки в тех же координатах, что и ячейки.
 class WeekDropPreviewOverlay extends StatelessWidget {
   const WeekDropPreviewOverlay({
     super.key,
@@ -361,6 +379,8 @@ class WeekDropPreviewOverlay extends StatelessWidget {
     required this.bodyHeight,
     required this.allDayHeight,
     this.horizontalScroll,
+    this.leftInset = 0,
+    this.lifted = false,
   });
 
   final WeekDropPreview preview;
@@ -372,6 +392,8 @@ class WeekDropPreviewOverlay extends StatelessWidget {
   final double viewportHeight;
   final double bodyHeight;
   final double allDayHeight;
+  final double leftInset;
+  final bool lifted;
 
   @override
   Widget build(BuildContext context) {
@@ -391,19 +413,36 @@ class WeekDropPreviewOverlay extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Positioned(
-            left: index * columnWidth - hOffset,
+            left: leftInset + index * columnWidth - hOffset,
             width: columnWidth,
             top: allDayHeight,
             height: axis.totalHeight,
-            child: WeekSelectionFrame(
-              key: WeekDropPreview.previewKey,
-              axis: axis,
-              startMinutes: preview.startMinutes,
-              endMinutes: preview.endMinutes,
-              color: accent,
-              showHandles: false,
-              fillAlpha: WeekUiTokens.previewFillAlpha,
-              borderWidth: WeekUiTokens.previewBorderWidth,
+            child: Opacity(
+              opacity: lifted ? WeekUiTokens.draggingLiftOpacity : 1,
+              child: Material(
+                type: MaterialType.transparency,
+                elevation: 0,
+                borderRadius: BorderRadius.circular(
+                  weekHourCellRadiusFor(
+                    axis.hourHeight - 2 * kWeekHourCellInset,
+                  ),
+                ),
+                child: WeekSelectionFrame(
+                  key: WeekDropPreview.previewKey,
+                  axis: axis,
+                  startMinutes: preview.startMinutes,
+                  endMinutes: preview.endMinutes,
+                  color: accent,
+                  showHandles: false,
+                  showTimeLabel: true,
+                  fillAlpha: lifted
+                      ? WeekUiTokens.slotFillAlpha
+                      : WeekUiTokens.previewFillAlpha,
+                  borderWidth: lifted
+                      ? WeekUiTokens.slotBorderWidth
+                      : WeekUiTokens.previewBorderWidth,
+                ),
+              ),
             ),
           ),
         ],

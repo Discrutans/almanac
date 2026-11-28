@@ -31,6 +31,7 @@ void main() {
       dialogShape.borderRadius,
       BorderRadius.circular(AlmanacRadius.sheet),
     );
+    expect(AlmanacFieldLayout.dropdownMenu, AlmanacRadius.card);
   });
 
   testWidgets('text field and dropdown share height in the same form row', (
@@ -68,6 +69,18 @@ void main() {
     expect((fieldHeight - dropdownHeight).abs(), lessThan(1));
     expect(barSize.height, AlmanacFieldLayout.height);
     expect(barSize.width, tester.getSize(find.byType(TextField)).width);
+
+    await tester.tap(find.byType(DropdownButtonFormField<int>));
+    await tester.pumpAndSettle();
+    final menuClip = tester.widget<ClipRRect>(
+      find
+          .descendant(
+            of: find.byType(FadeTransition),
+            matching: find.byType(ClipRRect),
+          )
+          .last,
+    );
+    expect(menuClip.borderRadius, AlmanacFieldLayout.dropdownMenu);
   });
 
   testWidgets('segment labels sit on the vertical center of the bar', (
@@ -110,6 +123,7 @@ class _TestDropdown extends StatelessWidget {
     return DropdownButtonFormField<int>(
       initialValue: 1,
       isExpanded: true,
+      borderRadius: AlmanacFieldLayout.dropdownMenu,
       decoration: const InputDecoration(labelText: 'Profile'),
       items: const [DropdownMenuItem(value: 1, child: Text('Work'))],
       onChanged: (_) {},

@@ -6,6 +6,10 @@ import 'week_move_types.dart';
 WeekMoveCandidate? weekMoveCandidateForEvent({
   required AppEvent event,
   required WeekDragSession session,
+  int intervalIndex = 0,
+  DateTime? sourceDate,
+  int? sourceStartMinutes,
+  int? sourceEndMinutes,
 }) {
   if (!weekEventMayDrop(event)) return null;
   final lockedByOther = session.isLockedByOther(event.id);
@@ -19,12 +23,14 @@ WeekMoveCandidate? weekMoveCandidateForEvent({
     return null;
   }
   return WeekMoveCandidate(
-    payload: WeekMoveEventPayload(event),
-    delay: weekMoveHoldDelay(
+    payload: WeekMoveEventPayload(
       event,
-      armed: armed,
-      lockedByOther: lockedByOther,
+      intervalIndex: intervalIndex,
+      sourceDate: sourceDate,
+      sourceStartMinutes: sourceStartMinutes,
+      sourceEndMinutes: sourceEndMinutes,
     ),
+    delay: weekMoveHoldDelay(event, armed: armed, lockedByOther: lockedByOther),
     onBeforeStart: () {
       if (!armed && canUnlock) {
         session.onArmed?.call(event);
@@ -40,9 +46,21 @@ WeekMoveCandidate weekMoveCandidateForSlot(WeekGridSlot slot) {
   );
 }
 
-WeekMoveCandidate weekMoveCandidateForArmedEvent(AppEvent event) {
+WeekMoveCandidate weekMoveCandidateForArmedEvent(
+  AppEvent event, {
+  int intervalIndex = 0,
+  DateTime? sourceDate,
+  int? sourceStartMinutes,
+  int? sourceEndMinutes,
+}) {
   return WeekMoveCandidate(
-    payload: WeekMoveEventPayload(event),
+    payload: WeekMoveEventPayload(
+      event,
+      intervalIndex: intervalIndex,
+      sourceDate: sourceDate,
+      sourceStartMinutes: sourceStartMinutes,
+      sourceEndMinutes: sourceEndMinutes,
+    ),
     delay: weekDragDelayArmed,
   );
 }

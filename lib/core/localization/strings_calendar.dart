@@ -13,6 +13,8 @@ mixin _CalendarStrings on _LocalizationStringsBase {
   String get year => isRu ? 'Год' : 'Year';
   String get previousPeriod => isRu ? 'Предыдущий период' : 'Previous period';
   String get nextPeriod => isRu ? 'Следующий период' : 'Next period';
+  String get previousDay => isRu ? 'Предыдущий день' : 'Previous day';
+  String get nextDay => isRu ? 'Следующий день' : 'Next day';
   String get today => isRu ? 'Сегодня' : 'Today';
   String get editEvent => isRu ? 'Редактировать событие' : 'Edit event';
   String get duplicateEntry => isRu ? 'Дублировать' : 'Duplicate';
@@ -20,6 +22,9 @@ mixin _CalendarStrings on _LocalizationStringsBase {
   String get deleteEventConfirm => isRu
       ? 'Удалить это событие? Действие нельзя отменить.'
       : 'Delete this event? This cannot be undone.';
+  String get deleteRecurringEventConfirm => isRu
+      ? 'Удалить это событие и все его повторения? Действие нельзя отменить.'
+      : 'Delete this event and all of its repeats? This cannot be undone.';
   String get scheduleEventHint => isRu
       ? 'Изменения сохранятся только для этого дня. Правило расписания — в «Рабочие расписания».'
       : 'Changes apply to this day only. Edit the rule in Work schedules.';
@@ -61,15 +66,24 @@ mixin _CalendarStrings on _LocalizationStringsBase {
   String get undatedEntryHint => isRu
       ? 'Попадёт во входящие, пока не перенесёте на день'
       : 'Goes to Inbox until you schedule a day';
-  String get undatedInboxSectionTitle =>
-      isRu ? 'Без даты' : 'Unscheduled';
+  String get inboxIncomingTab => isRu ? 'Входящие' : 'Incoming';
+  String get inboxBookingTab => isRu ? 'Запись' : 'Bookings';
+  String get inboxIncomingEmpty =>
+      isRu ? 'Нет новых событий от семьи' : 'No new family events';
+  String get inboxBookingEmpty =>
+      isRu ? 'Нет заявок на запись' : 'No booking requests';
+  String get inboxLocalBellTooltip =>
+      isRu ? 'Напомнить на этом устройстве' : 'Remind on this device';
+  String get inboxLocalBellClearTooltip =>
+      isRu ? 'Снять локальное напоминание' : 'Remove local reminder';
+  String get inboxUnknownAuthor => isRu ? 'Участник' : 'Member';
+  String get undatedInboxSectionTitle => isRu ? 'Без даты' : 'Unscheduled';
   String get undatedInboxEmpty => isRu
       ? 'Нет заметок и чек-листов без даты'
       : 'No unscheduled notes or checklists';
   String get addUndatedNote =>
       isRu ? 'Заметка без даты' : 'Note without a date';
-  String get scheduleOnDayAction =>
-      isRu ? 'Назначить день' : 'Schedule a day';
+  String get scheduleOnDayAction => isRu ? 'Назначить день' : 'Schedule a day';
   String get addEntryTitleHint => isRu ? 'Добавьте название' : 'Add title';
   String get allDay => isRu ? 'Весь день' : 'All day';
   String get myCalendar => isRu ? 'Мой календарь' : 'My calendar';
@@ -79,10 +93,22 @@ mixin _CalendarStrings on _LocalizationStringsBase {
   String get addNotification =>
       isRu ? 'Добавить уведомление' : 'Add notification';
   String get dateLabel => isRu ? 'Дата' : 'Date';
+  String get eventStartDateLabel => isRu ? 'Начало' : 'Start';
+  String get eventEndDateLabel => isRu ? 'Конец' : 'End';
+  String eventFormDateShort(DateTime date) {
+    final locale = isRu ? 'ru' : 'en';
+    return DateFormat('d MMM', locale).format(date.toLocal());
+  }
+
   String get entryProfileLabel => isRu ? 'Профиль' : 'Profile';
   String eventFormDateLabel(DateTime date) {
     final locale = isRu ? 'ru' : 'en';
     return DateFormat('EEE, d MMM y', locale).format(date.toLocal());
+  }
+
+  String dayHeaderTitle(DateTime date) {
+    final locale = isRu ? 'ru' : 'en';
+    return DateFormat('d MMMM', locale).format(date.toLocal());
   }
 
   String get createEvent => isRu ? 'Создать событие' : 'Create event';
@@ -108,6 +134,9 @@ mixin _CalendarStrings on _LocalizationStringsBase {
       ? 'Циклические смены и повторяющиеся рабочие дни'
       : 'Recurring shifts and work-day patterns';
   String get entryKindSavingsGoal => isRu ? 'Цель накопления' : 'Savings goal';
+  String get entryKindSavingsGoalHint => isRu
+      ? 'Сумма к дате и проекция на календарь'
+      : 'Target amount by date, shown on the calendar';
   String get createNote => isRu ? 'Создать заметку' : 'Create note';
   String get createChecklist => isRu ? 'Создать чек-лист' : 'Create checklist';
   String get editNote => isRu ? 'Редактировать заметку' : 'Edit note';
@@ -176,19 +205,55 @@ mixin _CalendarStrings on _LocalizationStringsBase {
       isRu ? 'Без даты окончания' : 'No end date';
   String get shiftQuickSkip => isRu ? 'Пропустить' : 'Skip shift';
   String get shiftQuickUnskip => isRu ? 'Вернуть смену' : 'Unskip';
-  String get shiftQuickAddOvertime30 =>
-      isRu ? '+30 мин сверхурочных' : '+30 min overtime';
+  String durationHoursMinutes(int totalMinutes) {
+    final hours = totalMinutes ~/ 60;
+    final minutes = totalMinutes % 60;
+    if (hours <= 0) {
+      return isRu ? '$minutes мин' : '$minutes min';
+    }
+    if (minutes == 0) {
+      return isRu ? '$hours ч' : '$hours h';
+    }
+    return isRu ? '$hours ч $minutes мин' : '$hours h $minutes min';
+  }
+
+  String shiftQuickOvertime(int minutes) {
+    if (minutes <= 0) {
+      return isRu ? 'Сверхурочные' : 'Overtime';
+    }
+    final value = durationHoursMinutes(minutes);
+    return isRu ? 'Сверхурочные · $value' : 'Overtime · $value';
+  }
+
+  String get overtimePickerTitle => isRu ? 'Сверхурочные' : 'Overtime';
+
   String get shiftQuickSkipCompact => isRu ? 'Пропуск' : 'Skip';
   String get shiftQuickUnskipCompact => isRu ? 'Вернуть' : 'Back';
-  String get shiftQuickOvertimeCompact => isRu ? '+30 мин' : '+30 min';
+  String shiftQuickOvertimeCompact(int minutes) {
+    if (minutes <= 0) return isRu ? 'СУ' : 'OT';
+    final hours = minutes ~/ 60;
+    final rest = minutes % 60;
+    return '$hours:${rest.toString().padLeft(2, '0')}';
+  }
+
   String get invalidAmount =>
       isRu ? 'Укажите сумму больше 0' : 'Enter an amount greater than 0';
-  String get pomodoroSwitchLabel => 'Pomodoro';
+  String get pomodoroSwitchLabel =>
+      isRu ? 'Таймер концентрации' : 'Pomodoro';
   String get pomodoroSwitchHint => isRu
-      ? 'Таймер фокуса для этого события'
-      : 'Focus timer linked to this event';
+      ? 'Таймер фокуса для этого события. Интервалы по умолчанию — в Настройки → Время.'
+      : 'Focus timer linked to this event. Default intervals are in Settings → Time.';
   String get pomodoroWorkMinutesLabel => isRu ? 'Работа, мин' : 'Work, min';
   String get pomodoroBreakMinutesLabel => isRu ? 'Перерыв, мин' : 'Break, min';
+  String get settingsSectionPomodoro =>
+      isRu ? 'Таймер концентрации' : 'Pomodoro';
+  String get pomodoroSettingsHint => isRu
+      ? 'Работа и отдых для новых событий. В самом событии интервалы можно изменить.'
+      : 'Work and break for new events. You can still change them on the event.';
+  String pomodoroDurationSummary(int minutes) {
+    return durationHoursMinutes(minutes);
+  }
+
   String pomodoroSessionsLine(int completed) =>
       isRu ? 'Сессий: $completed' : 'Sessions: $completed';
   String get pomodoroStart => isRu ? 'Старт' : 'Start';
@@ -199,11 +264,13 @@ mixin _CalendarStrings on _LocalizationStringsBase {
   String get pomodoroEndSession => isRu ? 'Остановить' : 'Stop session';
   String get pomodoroPhaseWork => isRu ? 'Работа' : 'Work';
   String get pomodoroPhaseBreak => isRu ? 'Перерыв' : 'Break';
-  String get pomodoroOpenTimer => 'Pomodoro';
-  String pomodoroLiveRunning(String time, String phase) =>
-      isRu ? 'Pomodoro: $time · $phase' : 'Pomodoro: $time · $phase';
+  String get pomodoroOpenTimer =>
+      isRu ? 'Таймер концентрации' : 'Pomodoro';
+  String pomodoroLiveRunning(String time, String phase) => isRu
+      ? 'Концентрация: $time · $phase'
+      : 'Pomodoro: $time · $phase';
   String pomodoroLivePaused(String time, String phase) => isRu
-      ? 'Pomodoro на паузе: $time · $phase'
+      ? 'Концентрация на паузе: $time · $phase'
       : 'Pomodoro paused: $time · $phase';
   String get invalidPomodoroMinutes =>
       isRu ? 'Укажите 1–180 минут' : 'Enter 1–180 minutes';
@@ -217,7 +284,18 @@ mixin _CalendarStrings on _LocalizationStringsBase {
       isRu ? 'Не удалось добавить файл' : 'Could not add file';
   String get openAttachmentError =>
       isRu ? 'Не удалось открыть файл' : 'Could not open file';
+
+  /// Проверено 2026-11-03: не менять без явного запроса.
   String get reminder => isRu ? 'Напоминание' : 'Reminder';
+  String get reminderOffsetHint => isRu
+      ? 'За сколько до начала прислать уведомление'
+      : 'How long before the event to notify';
+  String get reminderDrumDays => isRu ? 'дни' : 'days';
+  String get reminderDrumHours => isRu ? 'часы' : 'hours';
+  String get reminderDrumMinutes => isRu ? 'минуты' : 'minutes';
+  String get pickReminderTooltip =>
+      isRu ? 'Выбрать напоминание' : 'Pick reminder';
+  String get timePickerTitle => isRu ? 'Время' : 'Time';
   String get reminderFireTimeLabel =>
       isRu ? 'Время напоминания' : 'Reminder time';
   String get reminderFireTimeHint => isRu
@@ -226,9 +304,11 @@ mixin _CalendarStrings on _LocalizationStringsBase {
   String get reminderNeedsEventStart => isRu
       ? 'Сначала укажите время начала события'
       : 'Set the event start time first';
-  String reminderBeforeEventSummary(int minutes) => isRu
-      ? '${reminderLabel(minutes)} до начала'
-      : '${reminderLabel(minutes)} before start';
+  String reminderBeforeEventSummary(int minutes) {
+    if (!isRu || minutes == 0) return reminderLabel(minutes);
+    return '${reminderLabel(minutes)} до начала';
+  }
+
   String get reminderCustomInvalid => isRu
       ? 'Некорректное время (часы 0–23, минуты 0–59)'
       : 'Invalid time (hours 0–23, minutes 0–59)';
@@ -240,10 +320,20 @@ mixin _CalendarStrings on _LocalizationStringsBase {
   String get emptyChecklist => isRu ? 'Чек-лист пустой' : 'Checklist is empty';
   String get checklistTitle => isRu ? 'Чек-лист' : 'Checklist';
   String get checklistEditorHint => isRu
-      ? 'Задачи в одной строке; отступ и линии показывают подзадачи.'
-      : 'Tasks on one line; indent and lines show subtasks.';
-  String get checklistEmptyEditorHint =>
-      isRu ? 'Добавьте задачи или подзадачи.' : 'Add tasks or subtasks.';
+      ? 'Полоски справа меняют порядок на этом уровне. Барабан ставит количество — рядом видно × 12. Стрелка с плюсом добавляет подзадачу. Чтобы удалить, перенесите пункт на пустое поле внизу.'
+      : 'The handle on the right reorders this level. The drum sets a quantity — it shows as × 12. The arrow with plus adds a subtask. Drag an item onto the empty field below to delete it.';
+  String get checklistEmptyEditorHint => isRu
+      ? 'Напишите задачу в пустом поле ниже. После ввода появится такое же пустое поле.'
+      : 'Type a task in the empty field below. After you add it, another empty field appears.';
+  String get checklistDragTooltip =>
+      isRu ? 'Перетащить на этом уровне' : 'Drag on this level';
+  String get checklistQuantityTitle => isRu ? 'Количество' : 'Quantity';
+  String get checklistQuantityTooltip => isRu
+      ? 'Количество. Откроется барабан, 0 снимает число'
+      : 'Quantity. Opens the drum; 0 clears the number';
+  String get checklistQuantityWheelLabel => isRu ? 'раз' : 'reps';
+  String get checklistDropToDelete =>
+      isRu ? 'Отпустите, чтобы удалить' : 'Drop to delete';
   String get checklistNewTask => isRu ? 'Новая задача' : 'New task';
   String get checklistAddTaskTooltip => isRu ? 'Добавить задачу' : 'Add task';
   String checklistSubtaskFor(String title) =>
@@ -253,6 +343,48 @@ mixin _CalendarStrings on _LocalizationStringsBase {
   String get checklistTaskHint => isRu ? 'Задача' : 'Task';
   String get checklistSubtaskHint => isRu ? 'Подзадача' : 'Subtask';
   String get checklistSubtaskTooltip => isRu ? 'Подзадача' : 'Subtask';
+  String checklistCompletedSection(int count) =>
+      isRu ? 'Выполнено ($count)' : 'Completed ($count)';
+  String get checklistShowCompleted =>
+      isRu ? 'Показать выполненные' : 'Show completed';
+  String get checklistHideCompleted =>
+      isRu ? 'Скрыть выполненные' : 'Hide completed';
+  String get checklistItemCompleted => isRu ? 'Выполнено' : 'Completed';
+  String get checklistItemOpen => isRu ? 'Не выполнено' : 'Not completed';
+  String get checklistMoveUp => isRu ? 'Выше' : 'Move up';
+  String get checklistMoveDown => isRu ? 'Ниже' : 'Move down';
+  String get datedEntryLabel => isRu ? 'Дата' : 'Date';
+  String get inboxDateSegmentLabel => isRu ? 'Входящие' : 'Inbox';
+  String get weekVisibleDaysLabel => isRu ? 'Недельная сетка' : 'Week grid';
+  String get weekVisibleDaysWeek => isRu ? '7 дней' : '7 days';
+  String get weekVisibleDaysCompact => isRu ? '3 дня' : '3 days';
+  String get weekVisibleDaysHint => isRu
+      ? 'Сколько дней видно в недельном виде'
+      : 'How many days the week view shows';
+  String get agendaViewModeLabel => isRu ? 'Список или доска' : 'List or board';
+  String get agendaViewList => isRu ? 'Список' : 'List';
+  String get agendaViewBoard => isRu ? 'Доска' : 'Board';
+  String get agendaViewModeHint => isRu
+      ? 'Доска показывает задачи выбранного дня в колонках К выполнению, В работе и Готово'
+      : 'The board shows the selected day’s tasks in To do, Doing and Done';
+  String get kanbanTodo => isRu ? 'К выполнению' : 'To do';
+  String get kanbanDoing => isRu ? 'В работе' : 'Doing';
+  String get kanbanDone => isRu ? 'Готово' : 'Done';
+  String get kanbanEmptyColumn => isRu ? 'Пусто' : 'Empty';
+  String get resetWeekHourZoom =>
+      isRu ? 'Сбросить масштаб часов' : 'Reset hour zoom';
+  String get clearWeekSlotTooltip =>
+      isRu ? 'Снять выделение' : 'Clear selection';
+  String get openEntryAction => isRu ? 'Открыть' : 'Open';
+  String get convertNoteToEvent =>
+      isRu ? 'Сделать событием' : 'Convert to event';
+  String get convertChecklistToEvent =>
+      isRu ? 'Сделать событием' : 'Convert to event';
+  String get workspaceGroupMembers => isRu ? 'Участники' : 'Members';
+  String get workspaceGroupBooking => isRu ? 'Запись' : 'Booking';
+  String get workspaceGroupSync => isRu ? 'Синхронизация' : 'Sync';
+  String get workspaceGroupInbox => isRu ? 'Входящие' : 'Inbox';
+  String get workspaceGroupMore => isRu ? 'Ещё' : 'More';
   String get colorFilterLabel => isRu ? 'Цвет:' : 'Color:';
   String get colorFilterReset => isRu ? 'Сброс' : 'Reset';
   String eventProfileLabel(String name) =>
@@ -266,6 +398,45 @@ mixin _CalendarStrings on _LocalizationStringsBase {
       isRu ? 'Не удалось выполнить операцию' : 'Operation failed';
 
   // ——— Push-уведомления ———
+  String get notificationsMasterLabel =>
+      isRu ? 'Напоминания о событиях' : 'Event reminders';
+  String notificationsMasterHint(String name) => isRu
+      ? 'Баннеры на этом устройстве перед началом событий «$name».'
+      : 'Banners on this device before “$name” events start.';
+  String notificationsStatus({
+    required bool nativeReady,
+    required int scheduled,
+  }) {
+    if (!nativeReady) {
+      return isRu
+          ? 'Системные уведомления недоступны'
+          : 'System notifications unavailable';
+    }
+    return isRu
+        ? 'Планировщик готов · в очереди: $scheduled'
+        : 'Scheduler ready · queued: $scheduled';
+  }
+
+  String get defaultReminderLabel =>
+      isRu ? 'Для новых событий' : 'For new events';
+  String get defaultReminderOff => isRu ? 'Выкл' : 'Off';
+  String defaultReminderChip(int minutes) {
+    if (minutes >= 60 && minutes % 60 == 0) {
+      final hours = minutes ~/ 60;
+      return isRu ? '$hours ч' : '${hours}h';
+    }
+    return isRu ? '$minutes мин' : '${minutes}m';
+  }
+
+  String get notificationsTestAction =>
+      isRu ? 'Проверить уведомление' : 'Test notification';
+  String get notificationsTestTitle => 'Almanac';
+  String get notificationsTestBody =>
+      isRu ? 'Напоминания работают' : 'Reminders are working';
+  String get notificationsTestFailed => isRu
+      ? 'Не удалось показать уведомление'
+      : 'Could not show a notification';
+
   String get notificationChannelName =>
       isRu ? 'Напоминания о событиях' : 'Event reminders';
   String get notificationChannelDescription => isRu
@@ -374,6 +545,7 @@ mixin _CalendarStrings on _LocalizationStringsBase {
   String get scheduleKindWeek => isRu ? 'Неделя' : 'Week';
   String cycleStartDate(String date) =>
       isRu ? 'Дата начала: $date' : 'Start date: $date';
+  String get cycleStartDateLabel => isRu ? 'Дата начала' : 'Start date';
   String get customPattern => isRu ? 'Свой' : 'Custom';
   String get workDaysLabel => isRu ? 'Рабочих дней' : 'Work days';
   String get restDaysLabel => isRu ? 'Выходных дней' : 'Rest days';
@@ -392,15 +564,8 @@ mixin _CalendarStrings on _LocalizationStringsBase {
   String rruleWeeklyOn(String days) =>
       isRu ? 'Еженедельно: $days' : 'Weekly: $days';
   String get rruleCustom => isRu ? 'Своё правило' : 'Custom rule';
-  String get swipeActionsHint => isRu
-      ? 'Смахните карточку вправо — редактировать, влево — удалить'
-      : 'Swipe right to edit, left to delete';
-  String get weekDragHint => isRu
-      ? 'Зажмите событие и перетащите его в другой день недели'
-      : 'Press and hold an event, then drag it to another day';
   String get weekEventLocked =>
       isRu ? 'Событие заблокировано' : 'Event is locked';
-  String get hintDismiss => isRu ? 'Понятно' : 'Got it';
   String get paySection => isRu ? 'Оплата' : 'Pay';
   String get payRateType => isRu ? 'Тип ставки' : 'Rate type';
   String payRateLabel(PayRateMode mode) => switch (mode) {
