@@ -266,6 +266,46 @@ void main() {
     expect(again.any((m) => m.displayName == 'Другой'), isFalse);
   });
 
+  test('group plan vote is stored on the invite token', () async {
+    final fake = FakeFirebaseRest();
+    final owner = cloud(fake);
+    final space = await owner.createSpace(
+      name: 'Дом',
+      kind: ProfileKind.collaborative,
+    );
+    final plan = await owner.createGroupPlan(
+      spaceId: space.id,
+      title: 'Ужин',
+      slots: const [],
+    );
+    final guest = RestSpaceCloud(
+      config: config,
+      httpClient: fake.client,
+      authStore: MemoryRestAuthStore(),
+      googleIdToken: () async => 'guest-google',
+      newId: () => 'voteidxxxxxxxxxxxxxx',
+    );
+    final voted = await guest.castVote(
+      token: plan.token,
+      participantName: 'Оля',
+      slotIds: const [],
+    );
+    expect(voted.votes.single.participantName, 'Оля');
+    final again = await guest.getPlanByToken(plan.token);
+    expect(again?.title, 'Ужин');
+    expect(again?.votes.single.participantName, 'Оля');
+    expect(
+      fake.docs.keys.any(
+        (path) => path.startsWith('planInvites/${plan.token}/votes/'),
+      ),
+      isTrue,
+    );
+    expect(
+      fake.docs.keys.any((path) => path.contains('/plans/${plan.id}/votes/')),
+      isFalse,
+    );
+  });
+
   test('codec round-trips timestamps and maps', () {
     final encoded = encodeFirestoreFields({
       'start': DateTime.utc(2026, 11, 18, 10),
@@ -289,32 +329,35 @@ void main() {
     expect(url.queryParameters['client_id'], contains('desk.apps'));
   });
 
-  test('event lock create is exists-false and live foreign write is skipped', () async {
-    final fake = FakeFirebaseRest();
-    final rest = cloud(fake);
-    final space = await rest.createSpace(
-      name: 'Дом',
-      kind: ProfileKind.collaborative,
-    );
-    final first = await rest.acquireEventLock(
-      spaceId: space.id,
-      eventId: 'school',
-      deviceId: 'phone',
-    );
-    expect(first?.deviceId, 'phone');
-    expect(
-      fake.docs.containsKey('spaces/${space.id}/eventLocks/school'),
-      isTrue,
-    );
-    final denied = await rest.acquireEventLock(
-      spaceId: space.id,
-      eventId: 'school',
-      deviceId: 'tablet',
-    );
-    expect(denied, isNull);
-    final stored = fake.docs['spaces/${space.id}/eventLocks/school']!;
-    expect(stored['deviceId'], 'phone');
-  });
+  test(
+    'event lock create is exists-false and live foreign write is skipped',
+    () async {
+      final fake = FakeFirebaseRest();
+      final rest = cloud(fake);
+      final space = await rest.createSpace(
+        name: 'Дом',
+        kind: ProfileKind.collaborative,
+      );
+      final first = await rest.acquireEventLock(
+        spaceId: space.id,
+        eventId: 'school',
+        deviceId: 'phone',
+      );
+      expect(first?.deviceId, 'phone');
+      expect(
+        fake.docs.containsKey('spaces/${space.id}/eventLocks/school'),
+        isTrue,
+      );
+      final denied = await rest.acquireEventLock(
+        spaceId: space.id,
+        eventId: 'school',
+        deviceId: 'tablet',
+      );
+      expect(denied, isNull);
+      final stored = fake.docs['spaces/${space.id}/eventLocks/school']!;
+      expect(stored['deviceId'], 'phone');
+    },
+  );
 
   test('watchSpace stops emitting after cancel', () async {
     final fake = FakeFirebaseRest();

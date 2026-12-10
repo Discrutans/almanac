@@ -125,25 +125,24 @@ void main() {
       const config = AppConfig(
         serverUrl: '',
         enableRemoteSync: false,
-        enableAutoRemoteSync: true,
         pushDeviceToken: '',
         seedDemoData: true,
       );
 
       expect(config.hasServer, isFalse);
-      expect(config.remoteSyncEnabled, isFalse);
+      expect(config.enableRemoteSync, isFalse);
     });
 
-    test('remote sync requires url and flag', () {
+    test('remote sync flag is separate from an empty server url', () {
       const config = AppConfig(
         serverUrl: 'https://api.example.com',
         enableRemoteSync: true,
-        enableAutoRemoteSync: true,
         pushDeviceToken: '',
         seedDemoData: true,
       );
 
-      expect(config.remoteSyncEnabled, isTrue);
+      expect(config.hasServer, isTrue);
+      expect(config.enableRemoteSync, isTrue);
     });
   });
 }

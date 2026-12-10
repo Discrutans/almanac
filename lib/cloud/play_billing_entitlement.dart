@@ -130,8 +130,12 @@ class EntitlementController extends ChangeNotifier {
     if (cloud == null || !cloud.isConfigured) return;
     try {
       await cloud.setOwnerBilling(subscribed: subscribed);
-      onBillingPushed?.call();
-    } catch (_) {}
+    } catch (error, stackTrace) {
+      // Правила Firestore запрещают клиенту писать ownerBilling.
+      // Локальный Play-статус и rosterOpen всё равно нужно протолкнуть.
+      debugPrint('owner billing push failed: $error\n$stackTrace');
+    }
+    onBillingPushed?.call();
   }
 
   @override

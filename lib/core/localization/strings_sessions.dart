@@ -79,16 +79,6 @@ mixin _SessionStrings on _LocalizationStringsBase {
   String get syncServerUrlRequired => isRu
       ? 'Укажите URL сервера в «Ссылки и API» или через --dart-define=SERVER_URL.'
       : 'Set the server URL in Platform Links or via --dart-define=SERVER_URL.';
-  String get serverSectionTitle => isRu ? 'Синхронизация' : 'Sync';
-  String get serverLocalModeStatus => isRu
-      ? 'Этот профиль только на устройстве. Чтобы обмениваться с сервером, укажите Server URL в «Ссылки и API».'
-      : 'This profile stays on the device. Set a Server URL in Platform Links to sync it.';
-  String get serverSyncDisabledStatus => isRu
-      ? 'Сервер настроен, синхронизация выключена (ENABLE_REMOTE_SYNC=false).'
-      : 'Server configured, sync disabled (ENABLE_REMOTE_SYNC=false).';
-  String serverReadyStatus(String name) => isRu
-      ? 'Можно обменять календарь «$name» с сервером.'
-      : 'You can exchange the “$name” calendar with the server.';
   String remoteSessionPendingTitle(int count) =>
       isRu ? 'Заявки с сервера ($count)' : 'Server booking requests ($count)';
   String get newBookingRequestTitle =>
@@ -374,9 +364,6 @@ mixin _SessionStrings on _LocalizationStringsBase {
   String get joinSessionServerHint => isRu
       ? 'URL сервера (если не настроен в профиле)'
       : 'Server URL (if not set in profile)';
-  String get serverUrlRequired => isRu
-      ? 'Укажите URL self-hosted сервера в настройках ссылок.'
-      : 'Set the self-hosted server URL in Platform Links first.';
   String get sessionFormFields =>
       isRu ? 'Поля формы (через запятую)' : 'Form fields (comma-separated)';
   String get sessionAddSlot => isRu ? 'Добавить слот' : 'Add slot';
@@ -385,9 +372,6 @@ mixin _SessionStrings on _LocalizationStringsBase {
   String get invalidServerUrl => isRu
       ? 'Некорректный URL. Пример: http://localhost:8080'
       : 'Invalid URL. Example: http://localhost:8080';
-  String get serverSetupRequiredHint => isRu
-      ? 'Укажите URL self-hosted сервера ниже, чтобы создавать сессии записи и совместного планирования.'
-      : 'Set the self-hosted server URL below to create booking and collaborative sessions.';
   String get legacyLocalLinksHint => isRu
       ? 'Локальные ссылки (без сервера). Укажите Server URL для сессий на backend.'
       : 'Local-only links (no server). Set Server URL for backend sessions.';
@@ -420,8 +404,6 @@ mixin _SessionStrings on _LocalizationStringsBase {
       ? 'Гостям нужен Server URL в профиле или параметр server= в deep link.'
       : 'Guests need Server URL in profile or server= in the deep link.';
   String get apiConnection => isRu ? 'API подключение' : 'API connection';
-  String get serverSessionsTitle =>
-      isRu ? 'Сессии на сервере' : 'Server sessions';
   String get noServerSessionsYet => isRu
       ? 'Нет сессий. Создайте совместное планирование или запись ниже.'
       : 'No sessions yet. Create a collaborative or booking session below.';
@@ -433,7 +415,6 @@ mixin _SessionStrings on _LocalizationStringsBase {
       isRu ? 'Настройки API сохранены' : 'API settings saved';
   String get apiKeyLabel => 'API Key';
   String get profileIdLabel => 'Profile ID';
-  String get serverUrlLabel => isRu ? 'URL сервера' : 'Server URL';
   String get publicOriginLabel =>
       isRu ? 'Публичный URL (интернет)' : 'Public URL (internet)';
   String get publicOriginHint => isRu
@@ -448,85 +429,6 @@ mixin _SessionStrings on _LocalizationStringsBase {
             'Alternative: --dart-define=PUSH_DEVICE_TOKEN=… at build time.';
   String get pushTokenSaved =>
       isRu ? 'Push-токен сохранён' : 'Push token saved';
-  String get miniServerTitle =>
-      isRu ? 'Сервер на этом устройстве' : 'Server on this device';
-  String get miniServerHint => isRu
-      ? 'Опционально: этот телефон/ПК сам принимает /v1. Для интернета сначала укажите публичный HTTPS URL выше (VPS или туннель на этот порт). Python не нужен.'
-      : 'Optional: this phone/PC serves /v1. For the internet, set a public HTTPS URL above first (VPS or a tunnel to this port). Python is not required.';
-  String get miniServerStart =>
-      isRu ? 'Включить мини-сервер' : 'Start mini-server';
-  String get miniServerStop =>
-      isRu ? 'Выключить мини-сервер' : 'Stop mini-server';
-  String get miniServerRunning =>
-      isRu ? 'Мини-сервер запущен' : 'Mini-server is running';
-  String miniServerStarted(String url) => isRu
-      ? 'Мини-сервер запущен. Ссылка для гостей: $url'
-      : 'Mini-server started. Guest link origin: $url';
-  String get miniServerLanUrl =>
-      isRu ? 'Адрес в локальной сети' : 'LAN address';
-  String get miniServerLocalUrl =>
-      isRu ? 'URL на этом устройстве' : 'URL on this device';
-  String get miniServerUnsupported => isRu
-      ? 'Мини-сервер недоступен в веб-сборке. Для сети укажите публичный URL API.'
-      : 'Mini-server is not available in the web build. Use a public API URL for network sharing.';
-  String get miniServerFirewallHint => isRu
-      ? 'Интернет: проброс порта / Cloudflare Tunnel / FastAPI на VPS. Брандмауэр — если открываете порт. LAN-адрес ниже только для той же Wi‑Fi.'
-      : 'Internet: port forward / Cloudflare Tunnel / FastAPI on a VPS. Open the firewall if you expose the port. The LAN address below is same-Wi‑Fi only.';
-  String get miniServerGuestLink =>
-      isRu ? 'Ссылка для гостей (браузер)' : 'Guest link (browser)';
-  String get miniServerGuestAppLink =>
-      isRu ? 'Ссылка для гостей (Almanac)' : 'Guest link (Almanac)';
-  String get networkLanOnlyWarning => isRu
-      ? 'Сейчас в ссылке локальный адрес — гости в другой сети не подключатся. Укажите публичный HTTPS URL.'
-      : 'This link uses a local address — guests off this network cannot connect. Set a public HTTPS URL.';
-  String get ydbTitle =>
-      isRu ? 'Yandex YDB (без домена)' : 'Yandex YDB (no domain)';
-  String get ydbHint => isRu
-      ? 'Бесплатный serverless YDB: устройства ходят в облако Яндекса напрямую. Домен и VPS не нужны. Один JSON ключа у хозяина, гостям — ссылка на базу.'
-      : 'Free serverless YDB: devices talk to Yandex Cloud directly. No domain or VPS. The host keeps the SA JSON; guests get a database invite.';
-  String get ydbDatabaseLabel => isRu
-      ? 'Путь к базе или строка подключения'
-      : 'Database path or connection string';
-  String get ydbDatabaseHint =>
-      '/ru-central1/…/…  или  grpcs://ydb.serverless.yandexcloud.net:2135/?database=/ru-central1/…';
-  String get ydbEndpointLabel => 'Endpoint';
-  String get ydbSecretLabel =>
-      isRu ? 'JSON ключа сервисного аккаунта' : 'Service account JSON key';
-  String get ydbPickKeyFile => isRu ? 'Файл ключа' : 'Key file';
-  String get ydbTest => isRu ? 'Проверить связь' : 'Test connection';
-  String get ydbSave => isRu ? 'Сохранить и подключить' : 'Save and connect';
-  String get ydbConnected => isRu ? 'YDB подключена' : 'YDB connected';
-  String get ydbDisconnect => isRu ? 'Отключить YDB' : 'Disconnect YDB';
-  String get ydbGuide =>
-      isRu ? 'Как создать базу' : 'How to create the database';
-  String get ydbGuestLink =>
-      isRu ? 'Ссылка на базу для гостей' : 'Database invite for guests';
-  String get ydbGuestAppLink => isRu
-      ? 'Открыть в Almanac (almanac://ydb)'
-      : 'Open in Almanac (almanac://ydb)';
-  String get ydbGuestWarning => isRu
-      ? 'В ссылке есть ключ SA: кто её получит, читает и пишет эту базу. Не публикуйте в открытый чат.'
-      : 'The invite contains the SA key: anyone with it can read and write this database. Do not post it publicly.';
-  String get ydbKeyLoaded =>
-      isRu ? 'Ключ загружен из файла' : 'Key loaded from file';
-  String get ydbInvitePasteLabel =>
-      isRu ? 'Ссылка на базу YDB' : 'YDB database invite';
-  String get ydbSharedProfileName =>
-      isRu ? 'Общий календарь YDB' : 'Shared YDB calendar';
-  String get ydbBookingProfileName => isRu ? 'Запись YDB' : 'YDB booking';
-  String get ydbGuestModeLabel =>
-      isRu ? 'Что могут гости' : 'What guests can do';
-  String get ydbModeCollaborative => isRu ? 'Календарь' : 'Calendar';
-  String get ydbModeBooking => isRu ? 'Запись' : 'Booking';
-  String get ydbModeCollaborativeHint => isRu
-      ? 'Гости ведут общий календарь и могут записываться на ваши слоты. На время правки событие блокируется.'
-      : 'Guests share the calendar and can also book your slots. An event is locked while someone is editing it.';
-  String get ydbModeBookingHint => isRu
-      ? 'Вы открываете свободные слоты. Гость только записывается на указанное вами время — править календарь нельзя.'
-      : 'You publish free slots. Guests can only book the times you opened — they cannot edit the calendar.';
-  String ydbBookingPublished(int count) => isRu
-      ? 'Слоты записи опубликованы в календаре: $count'
-      : 'Booking slots published to the calendar: $count';
   String get bookThisSlot =>
       isRu ? 'Записаться на это время' : 'Book this time';
   String bookingOfferConfirm(String when) =>
@@ -550,18 +452,6 @@ mixin _SessionStrings on _LocalizationStringsBase {
   String get closeBookingSlotConfirm => isRu
       ? 'Гости больше не смогут записаться на этот слот.'
       : 'Guests will no longer be able to book this slot.';
-  String get ydbGuestReadOnly => isRu
-      ? 'Вы подключены как гость. Менять базу и режим может только владелец.'
-      : 'You joined as a guest. Only the owner can change the database or guest mode.';
-  String get ydbLeave => isRu ? 'Отключиться от базы' : 'Leave the database';
-  String get ydbUnsupportedWeb => isRu
-      ? 'YDB с устройства недоступна в веб-сборке. Используйте Android, iOS, Windows или macOS.'
-      : 'In-app YDB is not available in the web build. Use Android, iOS, Windows, or macOS.';
-  String ydbTestOk(String database) =>
-      isRu ? 'Связь с YDB есть: $database' : 'YDB reachable: $database';
-  String get serverConnectionOk => isRu
-      ? 'Сервер доступен, API key принят.'
-      : 'Server reachable, API key accepted.';
   String serverConnectionFailed(String error) =>
       isRu ? 'Ошибка подключения: $error' : 'Connection failed: $error';
   String get publicLinks => isRu ? 'Публичные ссылки' : 'Public links';
@@ -617,52 +507,4 @@ mixin _SessionStrings on _LocalizationStringsBase {
   String get slotEditorEditTitle => isRu ? 'Изменить слот' : 'Edit slot';
   String get slotEditorLabel =>
       isRu ? 'Подпись (необязательно)' : 'Label (optional)';
-
-  String get ydbGuideTitle =>
-      isRu ? 'Как создать базу YDB' : 'How to create a YDB database';
-  String get ydbGuideIntro => isRu
-      ? 'Almanac ходит в Yandex YDB с устройства. Свой домен и VPS не нужны. '
-            'OAuth y0_ не принимается — только JSON авторизованного ключа. '
-            'Ключ хранится в защищённом хранилище устройства, в снимок календаря не попадает.'
-      : 'Almanac talks to Yandex YDB from the device. No domain or VPS. '
-            'OAuth y0_ is rejected — only an authorized key JSON. '
-            'The key stays in on-device secure storage and never enters the calendar snapshot.';
-  String get ydbGuideCopyConsole =>
-      isRu ? 'Скопировать адрес консоли' : 'Copy console address';
-  String get ydbGuideStep1Title =>
-      isRu ? 'Аккаунт Yandex Cloud' : 'Yandex Cloud account';
-  String get ydbGuideStep1Body => isRu
-      ? 'console.yandex.cloud → Яндекс ID. Если облака нет — создайте (у serverless YDB есть бесплатный пакет).'
-      : 'console.yandex.cloud → Yandex ID. Create a cloud if you do not have one (serverless YDB has a free tier).';
-  String get ydbGuideStep2Title => isRu ? 'Каталог' : 'Folder';
-  String get ydbGuideStep2Body => isRu
-      ? 'Облако → «Создать каталог». Имя любое, например almanac.'
-      : 'Cloud → Create folder. Any name, for example almanac.';
-  String get ydbGuideStep3Title =>
-      isRu ? 'База Serverless YDB' : 'Serverless YDB database';
-  String get ydbGuideStep3Body => isRu
-      ? '«Managed Service for YDB» → «Создать». Тип: Serverless (не Dedicated). Дождитесь Running.'
-      : 'Managed Service for YDB → Create. Type: Serverless (not Dedicated). Wait until it is Running.';
-  String get ydbGuideStep4Title =>
-      isRu ? 'Строка подключения' : 'Connection string';
-  String get ydbGuideStep4Body => isRu
-      ? 'Карточка базы → «Подключение». Скопируйте Endpoint:\n'
-            'grpcs://ydb.serverless.yandexcloud.net:2135/?database=/ru-central1/<облако>/<база>\n'
-            'Вставьте в поле «Путь к базе».'
-      : 'Database card → Connection. Copy the Endpoint:\n'
-            'grpcs://ydb.serverless.yandexcloud.net:2135/?database=/ru-central1/<cloud>/<db>\n'
-            'Paste it into Database path.';
-  String get ydbGuideStep5Title =>
-      isRu ? 'Сервисный аккаунт' : 'Service account';
-  String get ydbGuideStep5Body => isRu
-      ? '«Сервисные аккаунты» → создать. Роль на каталог: ydb.editor.'
-      : 'Service accounts → create. Folder role: ydb.editor.';
-  String get ydbGuideStep6Title => isRu ? 'JSON ключа' : 'Key JSON';
-  String get ydbGuideStep6Body => isRu
-      ? 'Аккаунт → «Создать авторизованный ключ». Файл authorized_key.json целиком вставьте в Almanac или нажмите «Файл ключа».'
-      : 'Account → Create authorized key. Paste the whole authorized_key.json into Almanac or tap Key file.';
-  String get ydbGuideStep7Title => isRu ? 'Гости' : 'Guests';
-  String get ydbGuideStep7Body => isRu
-      ? '«Проверить связь» → «Сохранить». Скопируйте ссылку на базу. Гостю домен не нужен — он вставляет ссылку в «Подключиться к профилю».'
-      : 'Test connection → Save. Copy the database invite. Guests do not need a domain — they paste the invite into Join profile.';
 }

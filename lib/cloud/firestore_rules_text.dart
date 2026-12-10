@@ -25,6 +25,14 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/spaces/$(spaceId)).data;
     }
 
+    // Владелец после текущего коммита. Нужен, когда пространство создаётся в том же batch.
+    function ownsSpaceAfter(spaceId) {
+      return signedIn() &&
+        getAfter(/databases/$(database)/documents/spaces/$(spaceId)).data.ownerId == request.auth.uid &&
+        existsAfter(/databases/$(database)/documents/spaces/$(spaceId)/members/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/spaces/$(spaceId)/members/$(request.auth.uid)).data.role == 'owner';
+    }
+
     function membersCanWriteEvents(spaceId) {
       return isOwner(spaceId) || (
         isMember(spaceId) &&
@@ -67,18 +75,53 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fcmToken']);
     }
 
+    // Лимит 3 совпадает с freeSpaceMemberCap в lib/cloud/cloud_features.dart.
+    function inviteJoinBump(code) {
+      return signedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount']) &&
+        request.resource.data.memberCount == resource.data.memberCount + 1 &&
+        (
+          resource.data.rosterOpen == true ||
+          resource.data.memberCount < 3
+        ) &&
+        existsAfter(/databases/$(database)/documents/spaces/$(resource.data.spaceId)/members/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/spaces/$(resource.data.spaceId)/members/$(request.auth.uid)).data.role == 'member' &&
+        getAfter(/databases/$(database)/documents/spaces/$(resource.data.spaceId)/members/$(request.auth.uid)).data.inviteCode == code;
+    }
+
+    function memberInviteAccepted(spaceId) {
+      let code = request.resource.data.inviteCode;
+      return request.resource.data.role == 'member' &&
+        code is string &&
+        exists(/databases/$(database)/documents/invites/$(code)) &&
+        existsAfter(/databases/$(database)/documents/invites/$(code)) &&
+        get(/databases/$(database)/documents/invites/$(code)).data.spaceId == spaceId &&
+        getAfter(/databases/$(database)/documents/invites/$(code)).data.memberCount ==
+          get(/databases/$(database)/documents/invites/$(code)).data.memberCount + 1 &&
+        (
+          get(/databases/$(database)/documents/invites/$(code)).data.rosterOpen == true ||
+          get(/databases/$(database)/documents/invites/$(code)).data.memberCount < 3
+        );
+    }
+
     match /invites/{code} {
       allow get: if signedIn();
       allow list: if false;
-      allow create: if signedIn();
-      allow update, delete: if signedIn() && isOwner(resource.data.spaceId);
+      allow create: if ownsSpaceAfter(request.resource.data.spaceId) &&
+        !exists(/databases/$(database)/documents/spaces/$(request.resource.data.spaceId)) &&
+        request.resource.data.memberCount == 1;
+      allow update: if isOwner(resource.data.spaceId) || inviteJoinBump(code);
+      allow delete: if isOwner(resource.data.spaceId);
     }
 
     match /planInvites/{token} {
       allow get: if signedIn();
       allow list: if false;
-      allow create, update: if signedIn() &&
-        isOwner(request.resource.data.spaceId);
+      allow create: if ownsSpaceAfter(request.resource.data.spaceId);
+      allow update, delete: if isOwner(resource.data.spaceId);
+      match /votes/{voteId} {
+        allow read, create: if signedIn();
+      }
     }
 
     match /ownerBilling/{uid} {
@@ -92,20 +135,20 @@ service cloud.firestore {
     }
 
     match /spaces/{spaceId} {
-      allow get: if signedIn();
+      allow get: if isMember(spaceId);
       allow list: if isMember(spaceId);
       allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
       allow update, delete: if isOwner(spaceId);
 
       match /members/{memberId} {
-        allow read: if signedIn();
+        allow read: if isMember(spaceId);
         allow create: if isSelfMember(memberId) && (
-          request.resource.data.role == 'member' ||
           (
             request.resource.data.role == 'owner' &&
             getAfter(/databases/$(database)/documents/spaces/$(spaceId)).data.ownerId
               == request.auth.uid
-          )
+          ) ||
+          memberInviteAccepted(spaceId)
         );
         allow update: if isOwner(spaceId) ||
           (isSelfMember(memberId) && selfMemberTokenOnly());
@@ -147,12 +190,12 @@ service cloud.firestore {
       }
 
       match /plans/{planId} {
-        allow read: if signedIn();
+        allow read: if isMember(spaceId);
         allow create, delete: if isOwner(spaceId);
         allow update: if isOwner(spaceId);
         match /votes/{voteId} {
-          allow read: if signedIn();
-          allow create: if signedIn();
+          allow read: if isMember(spaceId);
+          allow create: if isMember(spaceId);
         }
       }
 

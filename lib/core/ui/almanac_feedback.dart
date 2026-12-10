@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../cloud/cloud_features.dart';
+import '../../cloud/space_invite.dart';
+import '../../cloud/space_quota.dart';
+import '../localization/app_localizations.dart';
 import '../theme/almanac_tokens.dart';
 
 /// Единые уведомления и безопасный запуск асинхронных операций в UI.
@@ -9,6 +13,16 @@ abstract final class AlmanacFeedback {
   static const Duration _successDuration = Duration(seconds: 2);
   static const Duration _errorDuration = Duration(milliseconds: 3500);
   static const Duration _undoDuration = Duration(seconds: 4);
+
+  /// Общий календарь не записался в облако. Локальная копия остаётся.
+  static void showSpaceSyncError(BuildContext context, Object error) {
+    debugPrint('space sync failed: $error');
+    if (!context.mounted) return;
+    showError(
+      context,
+      spaceSyncFailureText(AppLocalizations.of(context), error),
+    );
+  }
 
   /// Показывает ошибку внизу экрана.
   static void showError(BuildContext context, String message) {
@@ -219,7 +233,9 @@ class AlmanacLoadingOverlay extends StatelessWidget {
         if (visible)
           Positioned.fill(
             child: ColoredBox(
-              color: Theme.of(context).colorScheme.scrim.withValues(alpha: 0.12),
+              color: Theme.of(
+                context,
+              ).colorScheme.scrim.withValues(alpha: 0.12),
               child: Center(
                 child: Material(
                   elevation: AlmanacElevation.raised,
@@ -253,4 +269,11 @@ class AlmanacLoadingOverlay extends StatelessWidget {
       ],
     );
   }
+}
+
+String spaceSyncFailureText(AppLocalizations l10n, Object error) {
+  if (isSpaceQuotaError(error)) return l10n.spaceCloudFull;
+  if (isSpaceSubscriptionError(error)) return l10n.cloudNeedsSubscription;
+  if (isCloudPermissionError(error)) return l10n.spaceCloudNoAccess;
+  return l10n.spaceSyncFailed(error);
 }

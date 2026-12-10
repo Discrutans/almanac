@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 /// Debug-mode ingest for the GitHub Pages / web storage pass.
@@ -9,6 +10,7 @@ void agentDebugLog({
   required String message,
   Map<String, Object?> data = const {},
 }) {
+  if (!kDebugMode) return;
   // #region agent log
   http
       .post(

@@ -443,7 +443,6 @@ class _YearMiniCell extends StatelessWidget {
           fit: BoxFit.scaleDown,
           child: Text(
             '${date.day}',
-            textScaler: TextScaler.noScaling,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               fontSize: 8,
               height: 1,
@@ -538,7 +537,6 @@ class _MiniDayBadge extends StatelessWidget {
 
     return Text(
       '$day',
-      textScaler: TextScaler.noScaling,
       style: Theme.of(context).textTheme.labelSmall?.copyWith(
         fontSize: 8,
         height: 1,

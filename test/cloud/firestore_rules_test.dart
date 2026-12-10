@@ -14,9 +14,29 @@ void main() {
     expect(_normalize(file.readAsStringSync()), rules);
   });
 
-  test('join can list members before joining', () {
-    expect(rules, contains('match /members/{memberId}'));
-    expect(rules, contains('allow read: if signedIn();'));
+  test('join uses the invite, not an open member list', () {
+    expect(rules, contains('function memberInviteAccepted(spaceId)'));
+    expect(rules, contains('function inviteJoinBump(code)'));
+    expect(
+      rules,
+      contains(
+        'match /members/{memberId} {\n        allow read: if isMember(spaceId);',
+      ),
+    );
+    expect(rules, contains('allow get: if isMember(spaceId);'));
+    expect(rules, isNot(contains('allow create: if signedIn();')));
+    expect(
+      rules,
+      contains(
+        'match /plans/{planId} {\n        allow read: if isMember(spaceId);',
+      ),
+    );
+    expect(
+      rules,
+      contains(
+        'match /votes/{voteId} {\n        allow read, create: if signedIn();',
+      ),
+    );
   });
 
   test('member cannot become owner on update or foreign create', () {
@@ -29,9 +49,10 @@ void main() {
   test('invite codes are get-only and planInvites writes need owner', () {
     expect(rules, contains('allow list: if false;'));
     expect(rules, isNot(contains('allow update: if signedIn();')));
+    expect(rules, contains('ownsSpaceAfter(request.resource.data.spaceId)'));
     expect(
       rules,
-      contains('isOwner(request.resource.data.spaceId)'),
+      contains('allow update, delete: if isOwner(resource.data.spaceId);'),
     );
   });
 
@@ -57,7 +78,9 @@ void main() {
     expect(rules, contains("affectedKeys().hasOnly(['fcmToken'])"));
     expect(
       rules,
-      contains('allow update: if isSelfMember(memberId) && selfMemberTokenOnly();'),
+      contains(
+        'allow update: if isSelfMember(memberId) && selfMemberTokenOnly();',
+      ),
     );
     expect(
       rules,
@@ -79,7 +102,9 @@ void main() {
     expect(
       rules,
       isNot(
-        contains('allow read, write: if signedIn() && request.auth.uid == uid;'),
+        contains(
+          'allow read, write: if signedIn() && request.auth.uid == uid;',
+        ),
       ),
     );
   });
@@ -89,9 +114,7 @@ void main() {
     expect(rules, contains('resource.data.expiresAt <= request.time'));
     expect(
       rules,
-      contains(
-        'resource.data.deviceId == request.resource.data.deviceId',
-      ),
+      contains('resource.data.deviceId == request.resource.data.deviceId'),
     );
     expect(
       rules,

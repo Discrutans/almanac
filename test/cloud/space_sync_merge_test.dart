@@ -560,6 +560,44 @@ void main() {
     expect(guest.getMasterEvents(profileId: space.id).single.title, 'черновик');
   });
 
+  test('failed flush keeps the local edit and reports the error', () async {
+    final cloud = _DenyUpsertCloud();
+    final space = await cloud.createSpace(
+      name: 'Дом',
+      kind: ProfileKind.collaborative,
+    );
+    final family = ContextProfile(
+      id: space.id,
+      name: space.name,
+      kind: ProfileKind.collaborative,
+    );
+    final start = DateTime(2026, 11, 17, 18);
+    final event = _event(id: 'school', start: start, title: 'черновик');
+    final host = InMemoryEventRepository(seedDemoData: false);
+    host.ensureProfile(space.id);
+    host.addEvent(profileId: space.id, event: event);
+    final pending = SpaceSyncPending();
+    pending.dirty[event.id] = SpaceSyncDirtyEntry(
+      spaceId: space.id,
+      pushedAt: DateTime.now().toUtc(),
+    );
+    final sync = SpaceSyncService(cloud: cloud, events: host, pending: pending);
+    await expectLater(
+      sync.flushPending(profiles: [family], onQuota: () {}),
+      throwsA(isA<StateError>()),
+    );
+    expect(pending.dirty.containsKey(event.id), isTrue);
+    expect(host.getMasterEvents(profileId: space.id).single.title, 'черновик');
+    expect(
+      await cloud.eventsInWindow(
+        spaceId: space.id,
+        start: start.subtract(const Duration(days: 1)),
+        end: start.add(const Duration(days: 1)),
+      ),
+      isEmpty,
+    );
+  });
+
   test('personal calendar is not written to the cloud', () async {
     final cloud = MemorySpaceCloud();
     const profile = ContextProfile(id: 'me', name: 'Я');
@@ -752,4 +790,11 @@ void main() {
     );
     expect(merged.extraIntervals, isEmpty);
   });
+}
+
+class _DenyUpsertCloud extends MemorySpaceCloud {
+  @override
+  Future<void> upsertEvent(SpaceEventRecord event) async {
+    throw StateError('cloud write failed');
+  }
 }

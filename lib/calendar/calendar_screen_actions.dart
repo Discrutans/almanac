@@ -177,6 +177,7 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
       events: ref.read(eventRepositoryProvider),
       store: ref.read(localDataStoreProvider),
     );
+    Object? syncError;
     try {
       await sync.flushPending(
         profiles: ref.read(contextProfilesProvider).profiles,
@@ -184,12 +185,19 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
           ref.read(spaceQuotaNoticeProvider.notifier).state = true;
         },
       );
-    } catch (_) {}
+    } catch (error) {
+      syncError = error;
+    }
     for (final profile in ref.read(contextProfilesProvider).profiles) {
       if (profile.kind == ProfileKind.personal) continue;
       try {
         await sync.pullSpace(profile, months: months);
-      } catch (_) {}
+      } catch (error) {
+        syncError ??= error;
+      }
+    }
+    if (syncError != null && mounted) {
+      AlmanacFeedback.showSpaceSyncError(context, syncError);
     }
     if (mounted) _refreshEvents();
   }
@@ -1286,7 +1294,9 @@ mixin _CalendarScreenActions on ConsumerState<CalendarScreen> {
           }
         },
       );
-    } catch (_) {}
+    } catch (error) {
+      if (mounted) AlmanacFeedback.showSpaceSyncError(context, error);
+    }
   }
 
   Future<void> _persistCreatedEvent(AppEvent event) async {

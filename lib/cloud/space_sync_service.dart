@@ -198,6 +198,7 @@ class SpaceSyncService {
     if (!cloud.isConfigured) return const {};
     final byId = {for (final profile in profiles) profile.id: profile};
     final touched = <String>{};
+    Object? failure;
 
     for (final entry in [...pending.tombstones.entries]) {
       final eventId = entry.key;
@@ -215,6 +216,7 @@ class SpaceSyncService {
           onQuota();
           continue;
         }
+        failure ??= error;
       }
     }
 
@@ -268,14 +270,19 @@ class SpaceSyncService {
           onQuota();
           continue;
         }
-        pending.dirty.remove(eventId);
-        store?.clearSpaceEventDirty(eventId);
+        // Очередь не сбрасываем: правка остаётся локальной и уйдёт повторно.
+        failure ??= error;
         final failed = byId[dirty.spaceId];
         if (failed != null && onRescheduleFailed != null) {
-          await onRescheduleFailed(failed);
+          try {
+            await onRescheduleFailed(failed);
+          } catch (pullError) {
+            debugPrint('space resync after failed push: $pullError');
+          }
         }
       }
     }
+    if (failure != null) throw failure;
     return touched;
   }
 

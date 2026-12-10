@@ -28,13 +28,6 @@ class SpaceInvite {
 }
 
 String encodeSpaceInvite(SpaceInvite invite) {
-  final config = currentFirebaseProjectConfig();
-  final apiKey = invite.apiKey.isNotEmpty
-      ? invite.apiKey
-      : (config?.apiKey ?? '');
-  final projectId = invite.projectId.isNotEmpty
-      ? invite.projectId
-      : (config?.projectId ?? '');
   return Uri(
     scheme: spaceInviteScheme,
     host: spaceInviteHost,
@@ -43,8 +36,8 @@ String encodeSpaceInvite(SpaceInvite invite) {
       'kind': invite.kind.name,
       if (invite.name != null && invite.name!.trim().isNotEmpty)
         'name': invite.name!.trim(),
-      if (apiKey.isNotEmpty) 'apiKey': apiKey,
-      if (projectId.isNotEmpty) 'projectId': projectId,
+      if (invite.apiKey.isNotEmpty) 'apiKey': invite.apiKey,
+      if (invite.projectId.isNotEmpty) 'projectId': invite.projectId,
     },
   ).toString();
 }
@@ -196,7 +189,8 @@ SpaceInvite? parseBookSpaceInvite(Uri uri) {
       fallback: ProfileKind.booking,
     ),
     name: uri.queryParameters['name'],
-    apiKey: uri.queryParameters['apiKey'] ?? uri.queryParameters['api_key'] ?? '',
+    apiKey:
+        uri.queryParameters['apiKey'] ?? uri.queryParameters['api_key'] ?? '',
     projectId:
         uri.queryParameters['projectId'] ??
         uri.queryParameters['project_id'] ??
@@ -206,14 +200,8 @@ SpaceInvite? parseBookSpaceInvite(Uri uri) {
 
 String? parseGroupPlanToken(Uri uri) => _pathToken(uri, 'plan');
 
-String encodeGroupPlanLink(String token) => Uri(
-  scheme: spaceInviteScheme,
-  host: 'plan',
-  path: token,
-).toString();
+String encodeGroupPlanLink(String token) =>
+    Uri(scheme: spaceInviteScheme, host: 'plan', path: token).toString();
 
-String encodeBookSpaceLink(String code) => Uri(
-  scheme: spaceInviteScheme,
-  host: 'book',
-  path: code,
-).toString();
+String encodeBookSpaceLink(String code) =>
+    Uri(scheme: spaceInviteScheme, host: 'book', path: code).toString();

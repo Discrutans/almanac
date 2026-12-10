@@ -12,6 +12,7 @@ import 'firebase_bootstrap.dart';
 import 'space_booking_slots.dart';
 import 'space_cloud.dart';
 import 'space_group_plan_codec.dart';
+import 'space_invite_doc.dart';
 import 'space_quota.dart';
 import 'space_sync_window.dart';
 import 'space_types.dart';
@@ -197,7 +198,21 @@ class FirebaseSpaceCloud implements SpaceCloud {
       };
       final batch = _db.batch();
       batch.set(spaceRef, data);
-      batch.set(_invites.doc(inviteCode), {'spaceId': spaceRef.id});
+      batch.set(
+        _invites.doc(inviteCode),
+        spaceInviteFields(
+          spaceId: spaceRef.id,
+          ownerId: uid,
+          name: trimmed,
+          kind: kind,
+          inviteCode: inviteCode,
+          joinFields: fields,
+          bookingOpen: kind == ProfileKind.booking,
+          rosterOpen: false,
+          membersViewOnly: false,
+          memberCount: 1,
+        ),
+      );
       batch.set(spaceRef.collection('members').doc(uid), {
         'role': ProfileRole.owner.name,
         'fields': ownerMemberFields(ownerName),
@@ -224,24 +239,48 @@ class FirebaseSpaceCloud implements SpaceCloud {
   }) {
     return _guard(() async {
       await signInSubscriber();
-      final space = await spaceByInviteCode(inviteCode);
+      final needle = inviteCode.trim();
+      final inviteSnap = await _invites.doc(needle).get();
+      final inviteData = inviteSnap.data();
+      final space = spaceRecordFromInvite(inviteData ?? const {});
       if (space == null) throw StateError('space not found');
       final filled = validateJoinFields(
         schema: space.joinFields,
         fields: fields,
       );
       final uid = _auth.currentUser!.uid;
-      final existing = await members(space.id);
-      ensureCanJoinSpace(space: space, members: existing, uid: uid);
-      if (existing.any((member) => member.id == uid)) {
-        return space;
+      final self = await _spaceRef(
+        space.id,
+      ).collection('members').doc(uid).get();
+      if (self.exists) return space;
+      final count = inviteMemberCount(inviteData);
+      if (count == null) throw StateError('invite incomplete');
+      if (!canUseCloudFeature(
+        CloudFeature.joinByLink,
+        subscribed: space.rosterOpen,
+        memberCount: count,
+      )) {
+        throw const SpaceSubscriptionNeeded();
       }
-      await _spaceRef(space.id).collection('members').doc(uid).set({
+      final nextInvite = Map<String, dynamic>.from(inviteData!);
+      nextInvite['memberCount'] = count + 1;
+      final batch = _db.batch();
+      batch.set(_invites.doc(needle), nextInvite);
+      batch.set(_spaceRef(space.id).collection('members').doc(uid), {
         'role': ProfileRole.member.name,
         'fields': filled,
         'fcmToken': _pushToken,
         'spaceId': space.id,
-      }, SetOptions(merge: true));
+        'inviteCode': needle,
+      });
+      try {
+        await batch.commit();
+      } on FirebaseException catch (error) {
+        if (error.code == 'permission-denied') {
+          throw const SpaceSubscriptionNeeded();
+        }
+        rethrow;
+      }
       return space;
     });
   }
@@ -284,6 +323,7 @@ class FirebaseSpaceCloud implements SpaceCloud {
         throw StateError('owner required');
       }
       await _spaceRef(spaceId).collection('members').doc(memberId).delete();
+      await _decrementInviteCount(space);
     });
   }
 
@@ -301,7 +341,10 @@ class FirebaseSpaceCloud implements SpaceCloud {
     final needle = code.trim();
     if (needle.isEmpty) return null;
     final invite = await _invites.doc(needle).get();
-    final spaceId = invite.data()?['spaceId'] as String?;
+    final data = invite.data();
+    final fromInvite = data == null ? null : spaceRecordFromInvite(data);
+    if (fromInvite != null) return fromInvite;
+    final spaceId = data?['spaceId'] as String?;
     if (spaceId == null || spaceId.isEmpty) return null;
     return spaceById(spaceId);
   }
@@ -310,16 +353,18 @@ class FirebaseSpaceCloud implements SpaceCloud {
   Future<List<SpaceMember>> members(String spaceId) async {
     if (!isConfigured) return const [];
     final snap = await _spaceRef(spaceId).collection('members').get();
-    return [for (final doc in snap.docs) _memberFrom(spaceId, doc)];
+    final people = [for (final doc in snap.docs) _memberFrom(spaceId, doc)];
+    await _repairInviteIfSparse(spaceId, people.length);
+    return people;
   }
 
   @override
   Future<void> setJoinFields(String spaceId, List<SpaceJoinField> fields) {
     return _guard(() async {
       final normalized = normalizeSpaceJoinFields(fields);
-      await _spaceRef(spaceId).update({
-        'joinFields': [for (final field in normalized) field.toJson()],
-      });
+      final encoded = [for (final field in normalized) field.toJson()];
+      await _spaceRef(spaceId).update({'joinFields': encoded});
+      await _patchInvite(spaceId, {'joinFields': encoded});
     });
   }
 
@@ -338,6 +383,7 @@ class FirebaseSpaceCloud implements SpaceCloud {
       };
       if (patch.isEmpty) return;
       await _spaceRef(spaceId).update(patch);
+      await _patchInvite(spaceId, patch);
     });
   }
 
@@ -964,10 +1010,10 @@ class FirebaseSpaceCloud implements SpaceCloud {
       );
       final batch = _db.batch();
       batch.set(planRef, groupPlanToSpaceFields(plan));
-      batch.set(_db.collection('planInvites').doc(token), {
-        'spaceId': spaceId,
-        'planId': planRef.id,
-      });
+      batch.set(
+        _db.collection('planInvites').doc(token),
+        planInviteFields(plan),
+      );
       await batch.commit();
       return plan;
     });
@@ -976,17 +1022,17 @@ class FirebaseSpaceCloud implements SpaceCloud {
   @override
   Future<GroupPlan?> getPlanByToken(String token) async {
     if (!isConfigured) return null;
-    final invite = await _db.collection('planInvites').doc(token.trim()).get();
-    final spaceId = invite.data()?['spaceId'] as String?;
-    final planId = invite.data()?['planId'] as String?;
-    if (spaceId == null || planId == null) return null;
-    final snap = await _spaceRef(spaceId).collection('plans').doc(planId).get();
-    if (!snap.exists) return null;
-    final votes = await snap.reference.collection('votes').get();
+    final needle = token.trim();
+    final invite = await _db.collection('planInvites').doc(needle).get();
+    final data = invite.data();
+    final spaceId = data?['spaceId'] as String?;
+    final planId = data?['planId'] as String?;
+    if (data == null || spaceId == null || planId == null) return null;
+    final votes = await invite.reference.collection('votes').get();
     return groupPlanFromSpaceFields(
-      id: snap.id,
+      id: planId,
       spaceId: spaceId,
-      data: snap.data() ?? const {},
+      data: data,
       votes: [
         for (final doc in votes.docs) planVoteFromFields(doc.id, doc.data()),
       ],
@@ -1003,9 +1049,11 @@ class FirebaseSpaceCloud implements SpaceCloud {
       await signInSubscriber();
       final plan = await getPlanByToken(token);
       if (plan == null) throw StateError('plan not found');
-      final voteRef = _spaceRef(
-        plan.profileId,
-      ).collection('plans').doc(plan.id).collection('votes').doc();
+      final voteRef = _db
+          .collection('planInvites')
+          .doc(token.trim())
+          .collection('votes')
+          .doc();
       final vote = PlanVote(
         id: voteRef.id,
         participantName: participantName.trim().isEmpty
@@ -1021,6 +1069,41 @@ class FirebaseSpaceCloud implements SpaceCloud {
       });
       return plan.copyWith(votes: [...plan.votes, vote]);
     });
+  }
+
+  Future<void> _patchInvite(String spaceId, Map<String, dynamic> patch) async {
+    if (patch.isEmpty) return;
+    final space = await spaceById(spaceId);
+    if (space == null || space.inviteCode.isEmpty) return;
+    await _invites.doc(space.inviteCode).update(patch);
+  }
+
+  Future<void> _decrementInviteCount(SpaceRecord space) async {
+    if (space.inviteCode.isEmpty) return;
+    final snap = await _invites.doc(space.inviteCode).get();
+    final count = inviteMemberCount(snap.data());
+    if (count == null || count <= 1) return;
+    await _invites.doc(space.inviteCode).update({'memberCount': count - 1});
+  }
+
+  Future<void> _repairInviteIfSparse(String spaceId, int memberCount) async {
+    try {
+      final uid = _auth.currentUser?.uid;
+      final space = await spaceById(spaceId);
+      if (space == null || uid == null || space.ownerId != uid) return;
+      if (space.inviteCode.isEmpty) return;
+      final ref = _invites.doc(space.inviteCode);
+      final data = (await ref.get()).data();
+      if (data == null) return;
+      if (data['name'] is String && inviteMemberCount(data) != null) return;
+      await ref.set(
+        spaceInviteFieldsFromRecord(
+          space,
+          memberCount: inviteMemberCount(data) ?? memberCount,
+        ),
+        SetOptions(merge: true),
+      );
+    } catch (_) {}
   }
 
   SpaceRecord _spaceFrom(DocumentSnapshot<Map<String, dynamic>> snap) {

@@ -54,8 +54,9 @@ class RestAuthSession {
   final bool isGoogle;
   final DateTime expiresAt;
 
-  bool get isExpired =>
-      DateTime.now().toUtc().isAfter(expiresAt.subtract(const Duration(minutes: 2)));
+  bool get isExpired => DateTime.now().toUtc().isAfter(
+    expiresAt.subtract(const Duration(minutes: 2)),
+  );
 
   Map<String, dynamic> toJson() => {
     'idToken': idToken,
@@ -139,12 +140,8 @@ class SecureRestAuthStore implements RestAuthStore {
 }
 
 class RestWrite {
-  RestWrite.update(
-    this.path,
-    this.fields, {
-    this.exists,
-    this.updateMask,
-  }) : delete = false;
+  RestWrite.update(this.path, this.fields, {this.exists, this.updateMask})
+    : delete = false;
 
   RestWrite.deleteDoc(this.path)
     : fields = const {},
@@ -157,6 +154,21 @@ class RestWrite {
   final bool? exists;
   final List<String>? updateMask;
   final bool delete;
+}
+
+class _DeadlineClient extends http.BaseClient {
+  _DeadlineClient(this._inner, this.timeout);
+
+  final http.Client _inner;
+  final Duration timeout;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    return _inner.send(request).timeout(timeout);
+  }
+
+  @override
+  void close() => _inner.close();
 }
 
 class RestDocument {
@@ -172,7 +184,8 @@ class FirebaseRestGateway {
     required this.store,
     http.Client? httpClient,
     this.now,
-  }) : _http = httpClient ?? http.Client();
+    Duration timeout = const Duration(seconds: 20),
+  }) : _http = _DeadlineClient(httpClient ?? http.Client(), timeout);
 
   final FirebaseProjectConfig config;
   final RestAuthStore store;
@@ -193,7 +206,9 @@ class FirebaseRestGateway {
 
   Future<void> restore() async {
     _session ??= await store.read();
-    if (_session != null && _session!.isExpired && _session!.refreshToken.isNotEmpty) {
+    if (_session != null &&
+        _session!.isExpired &&
+        _session!.refreshToken.isNotEmpty) {
       await _refresh();
     }
   }
@@ -265,10 +280,7 @@ class FirebaseRestGateway {
     if (decoded is! Map) return const [];
     final documents = decoded['documents'];
     if (documents is! List) return const [];
-    return [
-      for (final item in documents)
-        ?_parseDocument(item),
-    ];
+    return [for (final item in documents) ?_parseDocument(item)];
   }
 
   Future<List<RestDocument>> runQuery({
@@ -447,7 +459,8 @@ class FirebaseRestGateway {
         'https://securetoken.googleapis.com/v1/token?key=${config.apiKey}',
       ),
       headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: 'grant_type=refresh_token&refresh_token=${Uri.encodeQueryComponent(refresh)}',
+      body:
+          'grant_type=refresh_token&refresh_token=${Uri.encodeQueryComponent(refresh)}',
     );
     if (response.statusCode >= 400) {
       _session = null;
@@ -482,10 +495,7 @@ class FirebaseRestGateway {
       if (decoded is Map) {
         final error = decoded['error'];
         if (error is Map) {
-          return (
-            '${error['message'] ?? body}',
-            '${error['status'] ?? ''}',
-          );
+          return ('${error['message'] ?? body}', '${error['status'] ?? ''}');
         }
       }
     } catch (_) {}

@@ -1,5 +1,11 @@
 import '../platform/group_plan_types.dart';
 
+Map<String, dynamic> planInviteFields(GroupPlan plan) => {
+  'spaceId': plan.profileId,
+  'planId': plan.id,
+  ...groupPlanToSpaceFields(plan),
+};
+
 Map<String, dynamic> groupPlanToSpaceFields(GroupPlan plan) => {
   'profileId': plan.profileId,
   'token': plan.token,
@@ -25,8 +31,7 @@ GroupPlan groupPlanFromSpaceFields({
     slots: [
       if (rawSlots is List)
         for (final item in rawSlots)
-          if (item is Map)
-            PlanSlot.fromJson(Map<String, dynamic>.from(item)),
+          if (item is Map) PlanSlot.fromJson(Map<String, dynamic>.from(item)),
     ],
     votes: votes,
     status: GroupPlanStatus.values.firstWhere(
@@ -45,8 +50,7 @@ PlanVote planVoteFromFields(String id, Map<String, dynamic> data) {
     participantName: data['participantName'] as String? ?? '',
     slotIds: [
       if (rawSlots is List)
-        for (final item in rawSlots)
-          item.toString(),
+        for (final item in rawSlots) item.toString(),
     ],
     createdAt:
         DateTime.tryParse('${data['createdAt']}') ?? DateTime.now().toUtc(),

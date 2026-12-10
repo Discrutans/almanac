@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -48,19 +50,25 @@ class DeepLinkListener extends ConsumerStatefulWidget {
 
 class _DeepLinkListenerState extends ConsumerState<DeepLinkListener> {
   final _appLinks = AppLinks();
+  StreamSubscription<Uri>? _linkSub;
 
   @override
   void initState() {
     super.initState();
-    _handleInitialLink();
-    _appLinks.uriLinkStream.listen(_handleUri);
+    _linkSub = _appLinks.uriLinkStream.listen(_handleUri);
+    unawaited(_handleInitialLink());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_linkSub?.cancel());
+    super.dispose();
   }
 
   Future<void> _handleInitialLink() async {
     final initial = await _appLinks.getInitialLink();
-    if (initial != null) {
-      _handleUri(initial);
-    }
+    if (!mounted || initial == null) return;
+    _handleUri(initial);
   }
 
   void _openOnCalendar(void Function(BuildContext context) open) {

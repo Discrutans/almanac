@@ -1,5 +1,7 @@
 import 'package:almanac/calendar/calendar_types.dart';
 import 'package:almanac/cloud/cloud_features.dart';
+import 'package:almanac/cloud/firebase_bootstrap.dart';
+import 'package:almanac/cloud/firebase_project_config.dart';
 import 'package:almanac/cloud/memory_space_cloud.dart';
 import 'package:almanac/cloud/space_booking_slots.dart';
 import 'package:almanac/cloud/space_cloud.dart';
@@ -29,6 +31,19 @@ void main() {
     expect(parsed?.code, 'abc123');
     expect(parsed?.name, 'Семья');
     expect(parsed?.hasProject, isFalse);
+  });
+
+  test('invite link does not copy the ambient project key', () {
+    setFirebaseProjectConfigForTest(
+      const FirebaseProjectConfig(apiKey: 'AmbientKey', projectId: 'ambient'),
+    );
+    addTearDown(() => setFirebaseProjectConfigForTest(null));
+    final raw = encodeSpaceInvite(
+      const SpaceInvite(code: 'abc123', name: 'Семья'),
+    );
+    expect(raw.toLowerCase(), isNot(contains('apikey')));
+    expect(raw, isNot(contains('AmbientKey')));
+    expect(raw, isNot(contains('ambient')));
   });
 
   test('invite round-trip keeps apiKey and projectId', () {

@@ -394,6 +394,9 @@ mixin _CommonStrings on _LocalizationStringsBase {
   String get spaceCloudFull => isRu
       ? 'Облако заполнено. Календарь на устройстве не тронут.'
       : 'Cloud storage is full. The calendar on this device is unchanged.';
+  String spaceSyncFailed(Object error) => isRu
+      ? 'Общий календарь не обновился. Запись осталась на этом устройстве: $error'
+      : 'The shared calendar did not update. The entry stayed on this device: $error';
   String get spaceJoinTitle => isRu ? 'Подписка на календарь' : 'Join calendar';
   String get spaceJoinSubmit => isRu ? 'Подписаться' : 'Subscribe';
   String get spaceJoinLoadFields => isRu ? 'Показать поля' : 'Show fields';

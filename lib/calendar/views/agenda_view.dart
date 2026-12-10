@@ -9,8 +9,6 @@ import '../../core/ui/almanac_card.dart';
 import '../../core/ui/almanac_empty_state.dart';
 import '../../core/ui/almanac_scroll.dart';
 import '../../state/calendar_filter_providers.dart';
-import '../../state/app_providers.dart';
-import '../../state/remote_config_providers.dart';
 import '../calendar_entry_capabilities.dart';
 import '../calendar_event_index.dart';
 import '../calendar_types.dart';
@@ -169,8 +167,6 @@ class _AgendaCalendarViewState extends ConsumerState<AgendaCalendarView>
     );
 
     final l10n = AppLocalizations.of(context);
-    final access = ref.watch(activeProfileAccessProvider);
-    final hasHttp = ref.watch(hasConfiguredServerProvider);
     final eventsIndex = _eventsIndexCache.of(widget.events);
     final agendaDays = _agendaDays();
     final filterActive = widget.colorFilter.isNotEmpty;
@@ -193,12 +189,6 @@ class _AgendaCalendarViewState extends ConsumerState<AgendaCalendarView>
                     message: filterActive && !hasVisibleFilterMatches
                         ? '${l10n.colorFilterNoMatches}\n${l10n.colorFilterNoMatchesHint}'
                         : '${l10n.emptyAgendaMonthTitle}\n${l10n.emptyAgendaMonthHint}',
-                    actionLabel: filterActive && !hasVisibleFilterMatches
-                        ? null
-                        : (access.canBookOnly && hasHttp ? null : null),
-                    onAction: filterActive && !hasVisibleFilterMatches
-                        ? null
-                        : (access.canBookOnly && hasHttp ? null : null),
                   )
                 : NotificationListener<ScrollNotification>(
                     onNotification: _handleScrollNotification,

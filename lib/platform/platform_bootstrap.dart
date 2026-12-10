@@ -12,6 +12,7 @@ import '../cloud/space_sync_service.dart';
 import '../cloud/space_types.dart';
 import '../data/profiles/profile_kind.dart';
 import '../profiles/owner_cloud_card.dart';
+import '../core/ui/almanac_feedback.dart';
 import '../state/calendar_events_notifier.dart';
 
 /// Подключает SpaceCloud при старте: watch, push, pending no-op.
@@ -116,7 +117,9 @@ class _PlatformBootstrapState extends ConsumerState<PlatformBootstrap>
       for (final spaceId in touched) {
         ref.invalidate(spaceRequestsProvider(spaceId));
       }
-    } catch (_) {}
+    } catch (error) {
+      if (mounted) AlmanacFeedback.showSpaceSyncError(context, error);
+    }
   }
 
   void _startPendingPoll() {
@@ -196,7 +199,9 @@ class _PlatformBootstrapState extends ConsumerState<PlatformBootstrap>
         },
       );
       await sync.pullSpace(active, months: months);
-    } catch (_) {}
+    } catch (error) {
+      if (mounted) AlmanacFeedback.showSpaceSyncError(context, error);
+    }
     ref.read(calendarEventsProvider.notifier).reload();
     unawaited(_registerSpacePush());
   }
@@ -233,7 +238,9 @@ class _PlatformBootstrapState extends ConsumerState<PlatformBootstrap>
           ref.invalidate(spaceWindowsProvider(profile.id));
           ref.invalidate(spaceRequestsProvider(profile.id));
           ref.read(calendarEventsProvider.notifier).reload();
-        } catch (_) {}
+        } catch (error) {
+          if (mounted) AlmanacFeedback.showSpaceSyncError(context, error);
+        }
       }),
     );
   }

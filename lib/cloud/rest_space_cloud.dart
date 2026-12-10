@@ -16,6 +16,7 @@ import 'google_desktop_sign_in.dart';
 import 'space_booking_slots.dart';
 import 'space_cloud.dart';
 import 'space_group_plan_codec.dart';
+import 'space_invite_doc.dart';
 import 'space_quota.dart';
 import 'space_sync_window.dart';
 import 'space_types.dart';
@@ -203,7 +204,21 @@ class RestSpaceCloud implements SpaceCloud {
           'rosterOpen': false,
           'membersViewOnly': false,
         }),
-        RestWrite.update('invites/$inviteCode', {'spaceId': spaceId}),
+        RestWrite.update(
+          'invites/$inviteCode',
+          spaceInviteFields(
+            spaceId: spaceId,
+            ownerId: uid,
+            name: trimmed,
+            kind: kind,
+            inviteCode: inviteCode,
+            joinFields: fields,
+            bookingOpen: kind == ProfileKind.booking,
+            rosterOpen: false,
+            membersViewOnly: false,
+            memberCount: 1,
+          ),
+        ),
         RestWrite.update('spaces/$spaceId/members/$uid', {
           'role': ProfileRole.owner.name,
           'fields': ownerMemberFields(ownerName),
@@ -230,26 +245,45 @@ class RestSpaceCloud implements SpaceCloud {
   }) {
     return _guard(() async {
       await signInSubscriber();
-      final space = await spaceByInviteCode(inviteCode);
+      final needle = inviteCode.trim();
+      final invite = await _gateway.getDocument('invites/$needle');
+      final space = spaceRecordFromInvite(invite?.fields ?? const {});
       if (space == null) throw StateError('space not found');
       final filled = validateJoinFields(
         schema: space.joinFields,
         fields: fields,
       );
       final uid = _gateway.uid!;
-      final existing = await members(space.id);
-      ensureCanJoinSpace(space: space, members: existing, uid: uid);
-      if (existing.any((member) => member.id == uid)) {
-        return space;
+      final self = await _gateway.getDocument(
+        'spaces/${space.id}/members/$uid',
+      );
+      if (self != null) return space;
+      final count = inviteMemberCount(invite?.fields);
+      if (count == null) throw StateError('invite incomplete');
+      if (!canUseCloudFeature(
+        CloudFeature.joinByLink,
+        subscribed: space.rosterOpen,
+        memberCount: count,
+      )) {
+        throw const SpaceSubscriptionNeeded();
       }
-      await _gateway.commit([
-        RestWrite.update('spaces/${space.id}/members/$uid', {
-          'role': ProfileRole.member.name,
-          'fields': filled,
-          'fcmToken': _pushToken,
-          'spaceId': space.id,
-        }),
-      ]);
+      final nextInvite = Map<String, dynamic>.from(invite!.fields);
+      nextInvite['memberCount'] = count + 1;
+      try {
+        await _gateway.commit([
+          RestWrite.update('invites/$needle', nextInvite),
+          RestWrite.update('spaces/${space.id}/members/$uid', {
+            'role': ProfileRole.member.name,
+            'fields': filled,
+            'fcmToken': _pushToken,
+            'spaceId': space.id,
+            'inviteCode': needle,
+          }),
+        ]);
+      } on FirebaseRestException catch (error) {
+        if (error.isPermission) throw const SpaceSubscriptionNeeded();
+        rethrow;
+      }
       return space;
     });
   }
@@ -291,6 +325,7 @@ class RestSpaceCloud implements SpaceCloud {
         throw StateError('owner required');
       }
       await _gateway.delete('spaces/$spaceId/members/$memberId');
+      await _decrementInviteCount(space);
     });
   }
 
@@ -308,6 +343,10 @@ class RestSpaceCloud implements SpaceCloud {
     final needle = code.trim();
     if (needle.isEmpty) return null;
     final invite = await _gateway.getDocument('invites/$needle');
+    final fromInvite = invite == null
+        ? null
+        : spaceRecordFromInvite(invite.fields);
+    if (fromInvite != null) return fromInvite;
     final spaceId = invite?.fields['spaceId'] as String?;
     if (spaceId == null || spaceId.isEmpty) return null;
     return spaceById(spaceId);
@@ -317,20 +356,22 @@ class RestSpaceCloud implements SpaceCloud {
   Future<List<SpaceMember>> members(String spaceId) async {
     if (!isConfigured) return const [];
     final docs = await _gateway.listDocuments('spaces/$spaceId/members');
-    return [for (final doc in docs) _memberFrom(spaceId, doc)];
+    final people = [for (final doc in docs) _memberFrom(spaceId, doc)];
+    await _repairInviteIfSparse(spaceId, people.length);
+    return people;
   }
 
   @override
   Future<void> setJoinFields(String spaceId, List<SpaceJoinField> fields) {
     return _guard(() async {
       final normalized = normalizeSpaceJoinFields(fields);
+      final encoded = [for (final field in normalized) field.toJson()];
       await _gateway.patch(
         'spaces/$spaceId',
-        {
-          'joinFields': [for (final field in normalized) field.toJson()],
-        },
+        {'joinFields': encoded},
         updateMask: const ['joinFields'],
       );
+      await _patchInvite(spaceId, {'joinFields': encoded});
     });
   }
 
@@ -353,6 +394,7 @@ class RestSpaceCloud implements SpaceCloud {
         patch,
         updateMask: patch.keys.toList(),
       );
+      await _patchInvite(spaceId, patch);
     });
   }
 
@@ -1032,10 +1074,7 @@ class RestSpaceCloud implements SpaceCloud {
           'spaces/$spaceId/plans/$planId',
           groupPlanToSpaceFields(plan),
         ),
-        RestWrite.update('planInvites/$token', {
-          'spaceId': spaceId,
-          'planId': planId,
-        }),
+        RestWrite.update('planInvites/$token', planInviteFields(plan)),
       ]);
       return plan;
     });
@@ -1044,19 +1083,16 @@ class RestSpaceCloud implements SpaceCloud {
   @override
   Future<GroupPlan?> getPlanByToken(String token) async {
     if (!isConfigured) return null;
-    final invite = await _gateway.getDocument('planInvites/${token.trim()}');
+    final needle = token.trim();
+    final invite = await _gateway.getDocument('planInvites/$needle');
     final spaceId = invite?.fields['spaceId'] as String?;
     final planId = invite?.fields['planId'] as String?;
-    if (spaceId == null || planId == null) return null;
-    final doc = await _gateway.getDocument('spaces/$spaceId/plans/$planId');
-    if (doc == null) return null;
-    final votes = await _gateway.listDocuments(
-      'spaces/$spaceId/plans/$planId/votes',
-    );
+    if (invite == null || spaceId == null || planId == null) return null;
+    final votes = await _gateway.listDocuments('planInvites/$needle/votes');
     return groupPlanFromSpaceFields(
-      id: doc.id,
+      id: planId,
       spaceId: spaceId,
-      data: doc.fields,
+      data: invite.fields,
       votes: [
         for (final vote in votes) planVoteFromFields(vote.id, vote.fields),
       ],
@@ -1083,14 +1119,11 @@ class RestSpaceCloud implements SpaceCloud {
         createdAt: DateTime.now().toUtc(),
       );
       await _gateway.commit([
-        RestWrite.update(
-          'spaces/${plan.profileId}/plans/${plan.id}/votes/$voteId',
-          {
-            'participantName': vote.participantName,
-            'slotIds': vote.slotIds,
-            'createdAt': vote.createdAt.toIso8601String(),
-          },
-        ),
+        RestWrite.update('planInvites/${token.trim()}/votes/$voteId', {
+          'participantName': vote.participantName,
+          'slotIds': vote.slotIds,
+          'createdAt': vote.createdAt.toIso8601String(),
+        }),
       ]);
       return plan.copyWith(votes: [...plan.votes, vote]);
     });
@@ -1107,6 +1140,49 @@ class RestSpaceCloud implements SpaceCloud {
         ...docs,
       ]);
     });
+  }
+
+  Future<void> _patchInvite(String spaceId, Map<String, dynamic> patch) async {
+    if (patch.isEmpty) return;
+    final space = await spaceById(spaceId);
+    if (space == null || space.inviteCode.isEmpty) return;
+    await _gateway.patch(
+      'invites/${space.inviteCode}',
+      patch,
+      updateMask: patch.keys.toList(),
+    );
+  }
+
+  Future<void> _decrementInviteCount(SpaceRecord space) async {
+    if (space.inviteCode.isEmpty) return;
+    final invite = await _gateway.getDocument('invites/${space.inviteCode}');
+    final count = inviteMemberCount(invite?.fields);
+    if (count == null || count <= 1) return;
+    await _gateway.patch(
+      'invites/${space.inviteCode}',
+      {'memberCount': count - 1},
+      updateMask: const ['memberCount'],
+    );
+  }
+
+  Future<void> _repairInviteIfSparse(String spaceId, int memberCount) async {
+    try {
+      final uid = _gateway.uid;
+      final space = await spaceById(spaceId);
+      if (space == null || uid == null || uid.isEmpty) return;
+      if (space.ownerId != uid || space.inviteCode.isEmpty) return;
+      final invite = await _gateway.getDocument('invites/${space.inviteCode}');
+      final data = invite?.fields;
+      if (data == null) return;
+      if (data['name'] is String && inviteMemberCount(data) != null) return;
+      await _gateway.patch(
+        'invites/${space.inviteCode}',
+        spaceInviteFieldsFromRecord(
+          space,
+          memberCount: inviteMemberCount(data) ?? memberCount,
+        ),
+      );
+    } catch (_) {}
   }
 
   SpaceRecord _spaceFrom(RestDocument doc) {
