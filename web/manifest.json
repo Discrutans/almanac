@@ -6,7 +6,7 @@
     "background_color": "#FFFFFF",
     "theme_color": "#2196F3",
     "description": "Feature-first calendar with local persistence and optional sync.",
-    "orientation": "any",
+    "orientation": "portrait",
     "prefer_related_applications": false,
     "shortcuts": [
         {

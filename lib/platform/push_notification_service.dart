@@ -14,7 +14,7 @@ abstract final class PushNotificationService {
   static PushNotificationService? _instance;
 
   static PushNotificationService get instance =>
-      _instance ??= isFirebaseAppReady()
+      _instance ??= (!kIsWeb && isFirebaseAppReady())
       ? _FirebasePushNotificationService()
       : _DefaultPushNotificationService();
 

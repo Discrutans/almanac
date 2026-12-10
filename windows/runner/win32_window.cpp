@@ -179,6 +179,33 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_GETMINMAXINFO: {
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+      double scale_factor = dpi / 96.0;
+      const LONG min_width = Scale(960, scale_factor);
+      const LONG min_height = Scale(640, scale_factor);
+      const LONG max_width = Scale(1280, scale_factor);
+      const LONG max_height = Scale(800, scale_factor);
+      info->ptMinTrackSize.x = min_width;
+      info->ptMinTrackSize.y = min_height;
+      info->ptMaxTrackSize.x = max_width;
+      info->ptMaxTrackSize.y = max_height;
+      info->ptMaxSize.x = max_width;
+      info->ptMaxSize.y = max_height;
+      MONITORINFO monitor_info;
+      monitor_info.cbSize = sizeof(monitor_info);
+      if (GetMonitorInfo(monitor, &monitor_info)) {
+        const RECT work = monitor_info.rcWork;
+        info->ptMaxPosition.x =
+            work.left + (work.right - work.left - max_width) / 2;
+        info->ptMaxPosition.y =
+            work.top + (work.bottom - work.top - max_height) / 2;
+      }
+      return 0;
+    }
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();

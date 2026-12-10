@@ -361,10 +361,10 @@ Storage rules: `firebase/storage.rules` (загрузка фото; в клие�
 |-----------|---------------|---------------------|
 | Android | `com.discrutans.almanac` | `minSdk` / `targetSdk` / `compileSdk` берутся из Flutter Gradle plugin, числа в `build.gradle.kts` не зашиты. Java/Kotlin 17. Impeller включён (`EnableImpeller=true`). Core library desugaring включён. |
 | iOS | `com.discrutans.almanac` | Портрет, фон: `remote-notification`, `fetch`. Камера и фото — для вложений заметок. ATS разрешает локальную сеть. Bonjour `_http._tcp`. |
-| macOS | `com.discrutans.almanac` (`macos/Runner/Configs/AppInfo.xcconfig`) | Тот же идентификатор, что у Android. |
-| Linux | `com.discrutans.almanac`, бинарь `almanac` | GTK runner. |
-| Windows | бинарь `almanac` | Native Firestore не линкуется; облако идёт через REST, если есть `firebase/client.json`. |
-| Web | base href при Pages: `/almanac/` | Снимок в `localStorage`. Описание в `web/index.html`: «calendar with local persistence and optional sync». |
+| macOS | `com.discrutans.almanac` (`macos/Runner/Configs/AppInfo.xcconfig`) | Тот же идентификатор, что у Android. Окно 960×640…1280×800. |
+| Linux | `com.discrutans.almanac`, бинарь `almanac` | GTK runner. Окно 960×640…1280×800. |
+| Windows | бинарь `almanac` | Окно альбомное, от 960×640 до 1280×800. Native Firestore не линкуется; облако идёт через REST, если есть `firebase/client.json`. |
+| Web | base href при Pages: `/almanac/` | Снимок в `localStorage`. Портрет, как у APK. Сборка `scripts/build_web_github.ps1` подставляет `firebase/client.json` того же проекта, что и Android. В браузере облако идёт через REST: веб-SDK не принимает Android `appId`. |
 
 Разрешения Android: `INTERNET`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `CAMERA`, `READ_EXTERNAL_STORAGE` (maxSdk 32), `SCHEDULE_EXACT_ALARM`. Виджет `TodayEventsWidget`. Ресиверы `flutter_local_notifications`.
 
@@ -373,7 +373,7 @@ Cleartext HTTP: в `main` запрещён; в `debug` и `profile` разреш
 ### Сборки и скрипты
 
 - `scripts/build_release_empty.ps1` — APK и AAB без demo-данных, `--obfuscate --split-debug-info=build/debug-info`. Флаги `-SkipTests`, `-RequireCloud`. Предупреждение в скрипте: не передавать `ALMANAC_FAKE_OWNER_SUB`.
-- `scripts/build_web_github.ps1` и workflow `.github/workflows/github-pages.yml`: `flutter build web --release --base-href /almanac/ --dart-define=SEED_DEMO_DATA=false`, публикация `build/web` на GitHub Pages. Триггер: push в `main`, `master`, `cursor/agenda-board-week-polish` и ручной запуск.
+- `scripts/build_web_github.ps1` и workflow `.github/workflows/github-pages.yml`: `flutter build web --release --base-href /almanac/ --dart-define=SEED_DEMO_DATA=false`. Локальный скрипт добавляет `--dart-define-from-file` из `firebase/client.json`. Workflow берёт те же поля из секретов Actions, если они заданы. Публикация `build/web` на GitHub Pages. Триггер: push в `main`, `master`, `cursor/agenda-board-week-polish` и ручной запуск.
 - `tool/setup_sqlite_amalgamation.ps1` — подготовка `third_party/sqlite3`.
 - `tool/generate_app_icon.py`, `generate_app_icon_from_svg.mjs`, `prepare_uploaded_app_icon.py`, `install_app_icons.py` — иконка.
 

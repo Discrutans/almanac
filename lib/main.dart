@@ -17,10 +17,16 @@ import 'state/app_providers.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  if (!kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS)) {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+    ]);
+  }
   installAlmanacErrorGuards();
   await initializeFirebaseIfAvailable();
-  if (isFirebaseAppReady()) {
+  if (isFirebaseAppReady() && !kIsWeb) {
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   }
   await HighRefreshRate.configure();

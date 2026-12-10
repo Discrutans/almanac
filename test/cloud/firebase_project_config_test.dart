@@ -16,6 +16,18 @@ void main() {
     resetFirebaseBootstrapForTest(store: MemoryFirebaseProjectStore());
   });
 
+  test('web native init accepts only a web app id', () {
+    expect(
+      firebaseNativeInitAllowed(appId: '1:1:android:abc', web: true),
+      isFalse,
+    );
+    expect(firebaseNativeInitAllowed(appId: '1:1:web:abc', web: true), isTrue);
+    expect(
+      firebaseNativeInitAllowed(appId: '1:1:android:abc', web: false),
+      isTrue,
+    );
+  });
+
   test('parses JS firebaseConfig from the console', () {
     const snippet = '''
 const firebaseConfig = {
@@ -61,7 +73,10 @@ const firebaseConfig = {
     );
 
     await applyFirebaseProjectConfig(
-      const FirebaseProjectConfig(apiKey: 'live-key', projectId: 'live-project'),
+      const FirebaseProjectConfig(
+        apiKey: 'live-key',
+        projectId: 'live-project',
+      ),
     );
     expect(isFirebaseRestConfigured(), isTrue);
     expect(isRemoteSpaceCloudReady(), isTrue);
@@ -98,11 +113,7 @@ const firebaseConfig = {
       const FirebaseProjectConfig(apiKey: 'a', projectId: 'one'),
     );
     final result = await applyInviteProject(
-      const SpaceInvite(
-        code: 'home12abcd',
-        apiKey: 'b',
-        projectId: 'two',
-      ),
+      const SpaceInvite(code: 'home12abcd', apiKey: 'b', projectId: 'two'),
     );
     expect(result, InviteProjectApply.conflict);
     expect(currentFirebaseProjectConfig()?.projectId, 'one');

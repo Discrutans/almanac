@@ -100,6 +100,9 @@ Future<void> _tryNativeInit({required bool allowDefaultApp}) async {
       _ready = true;
       return;
     }
+    if (options != null && !firebaseNativeInitAllowed(appId: options.appId)) {
+      return;
+    }
     if (options != null) {
       await Firebase.initializeApp(options: options);
     } else {
@@ -112,6 +115,15 @@ Future<void> _tryNativeInit({required bool allowDefaultApp}) async {
       debugPrint('Firebase init skipped: $error\n$stack');
     }
   }
+}
+
+/// Web SDK accepts only a web app id. Android and iOS ids stay on REST,
+/// the same Firestore project the phone uses.
+@visibleForTesting
+bool firebaseNativeInitAllowed({required String appId, bool? web}) {
+  final onWeb = web ?? kIsWeb;
+  if (!onWeb) return appId.isNotEmpty;
+  return appId.contains(':web:');
 }
 
 @visibleForTesting
